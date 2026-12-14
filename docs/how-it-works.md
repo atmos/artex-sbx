@@ -36,8 +36,9 @@ and loads it with `sudo nft -f`. It is one table, `inet artex_sandbox`:
 - A packet from the tap to an address and TCP port in the set `allowed` is forwarded,
   and leaves with the host's own address (masquerade).
 - Anything else from the tap is dropped: other ports, UDP, ICMP, IPv6, and packets
-  meant for the host itself, such as its ssh server. The one exception is the answers
-  to the host's own ssh connection into the guest.
+  meant for the host itself, such as its ssh server. Even a listed name that resolves
+  to the host cannot open a host service. The one exception is the answers to the
+  host's own ssh connection into the guest.
 - Nothing outside starts a connection to the guest. Only answers come back.
 
 Root in the guest cannot change any of this: the rules are in another machine's
