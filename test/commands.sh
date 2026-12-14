@@ -184,6 +184,7 @@ CLIENT
   ssh() (
     cd far
     case "$*" in *" -N "*) return 0 ;; esac
+    echo "$4" >> sockets
     bash -c "${!#}"
   )
   via_host box restore "local backup.tgz" >/dev/null
@@ -191,5 +192,10 @@ CLIENT
   [ "$(sort -u far/received | wc -l)" -eq 2 ] || die "uploads reused a path"
   while read -r path; do [ ! -e "far/$path" ] || die "remote copy left behind"; done < far/received
   [ "$(cat far/.cache/artex-sbx/restore.tgz)" = existing ] || die "overwrote an existing file"
+  : > far/sockets
+  via_host user@box status >/dev/null
+  via_host user_box status >/dev/null
+  [ "$(sort -u far/sockets | wc -l)" -eq 2 ] || die "SSH destinations share a control socket"
 )
 echo "ok    remote restore cleans up its own upload on success and failure"
+echo "ok    distinct SSH destinations use distinct control sockets"

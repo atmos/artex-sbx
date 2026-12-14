@@ -1729,7 +1729,12 @@ via_host() {
   esac
   have ssh || die "ssh is not installed"
   local dir="$STATE/hosts" id there=".cache/artex-sbx/artex-sbx"
-  id="$(printf '%s' "$host" | tr -c 'A-Za-z0-9._-' '_')"
+  # A control socket selects an existing SSH connection. Replacing punctuation
+  # with underscores sent user@box and user_box to the same machine.
+  case "$host" in
+    *[!A-Za-z0-9.-]*) id="+$(printf '%s' "$host" | shasum -a 256 | cut -c1-24)" ;;
+    *) id="$host" ;;
+  esac
   mkdir -p "$dir" && chmod 700 "$dir" || die "could not make $dir"
   local mux="$dir/$id.ssh" tun="$dir/$id.tunnel" ports="$dir/$id.ports"
   [ "${#tun}" -le 100 ] || die "$tun is too long a path for a unix socket: set ARTEX_SBX_STATE to a shorter folder"
