@@ -567,26 +567,61 @@ tar -C "$work" -cf - MANIFEST db.dump files.tar
 # to ~/artex-replaced-<time>/ in the guest, not deleted.
 G_RESTORE='tarball="$1"
 cd "$APP" || fail "there is no checkout"
-work="$(mktemp -d)" || fail "mktemp"; trap "sudo -n rm -rf \"$work\" \"$tarball\"" EXIT
+umask 077
+work="$(mktemp -d "$HOME/.artex-restore.XXXXXX")" || fail "mktemp"
+staged=""; moved=""; installed=""
+cleanup() {
+  if [ -n "$staged" ]; then
+    # The database swap did not complete. Put any directories already moved back.
+    for f in $installed; do sudo -n mv "$f" "$work/files/" || echo "could not move $f out of the way" >&2; done
+    for f in $moved; do sudo -n mv -T "$aside/$f" "$APP/$f" || echo "recover $f from $aside" >&2; done
+    d compose exec -T postgres dropdb -U artex --if-exists "$staged"
+  fi
+  sudo -n rm -rf "$work" "$tarball"
+}
+trap cleanup EXIT
 tar -C "$work" -xf "$tarball" || fail "could not read the backup"
-[ -f "$work/db.dump" ] && [ -f "$work/files.tar" ] || fail "not a backup this knows: no db.dump and files.tar in it"
+for f in db.dump files.tar; do
+  [ -f "$work/$f" ] && [ ! -L "$work/$f" ] || fail "missing or invalid $f in backup"
+done
 inner="$(sed -n "s/^format=//p" "$work/MANIFEST" 2>/dev/null | head -n 1)"
 [ "${inner:-1}" = 1 ] || fail "not a backup this knows: its inner format is $inner"
-d compose stop artex artex-runner >/dev/null 2>&1
-clear_sandbox
+mkdir "$work/files" && sudo -n tar -C "$work/files" -xf "$work/files.tar" || fail "could not unpack the files"
+for f in data keys skills; do
+  [ ! -L "$work/files/$f" ] && { [ ! -e "$work/files/$f" ] || [ -d "$work/files/$f" ]; } || fail "invalid $f directory"
+done
+d compose stop artex artex-runner >/dev/null 2>&1 || fail "could not stop ARTEX for restore"
+clear_sandbox || fail "could not remove the task containers"
 d compose up -d --no-build --pull never postgres >/dev/null 2>&1 || fail "could not start PostgreSQL"
 waited=0
 until d compose exec -T postgres pg_isready -U artex -d postgres >/dev/null 2>&1; do
   [ "$waited" -ge 60 ] && fail "PostgreSQL did not come up"; sleep 2; waited=$((waited + 2))
 done
-aside="$HOME/artex-replaced-$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$aside"
-d compose exec -T postgres pg_dump -U artex -d artex -Fc --no-owner --no-privileges > "$aside/db.dump" 2>/dev/null || rm -f "$aside/db.dump"
-for f in data keys skills; do [ -e "$f" ] && sudo -n mv "$f" "$aside/"; done
-d compose exec -T postgres dropdb -U artex --if-exists --force artex || fail "could not drop the database"
-d compose exec -T postgres createdb -U artex -O artex artex || fail "could not create the database"
-din compose exec -T postgres pg_restore -U artex -d artex --no-owner --no-privileges --exit-on-error < "$work/db.dump" \
-  || fail "pg_restore failed; what was there before is in $aside"
-sudo -n tar -C "$APP" -xf "$work/files.tar" --exclude=artex.env --exclude=config.json || fail "could not unpack the files"
+next="artex_restore_$$"; old="artex_previous_$$"
+d compose exec -T postgres createdb -U artex -O artex "$next" || fail "could not create a staging database"
+staged="$next"
+din compose exec -T postgres pg_restore -U artex -d "$next" --no-owner --no-privileges --exit-on-error < "$work/db.dump" \
+  || fail "pg_restore failed. The current database and files are unchanged."
+d compose exec -T postgres pg_dump -U artex -d artex -Fc --no-owner --no-privileges > "$work/current.dump" \
+  || fail "could not save the current database. Restore stopped."
+aside="$(mktemp -d "$HOME/artex-replaced-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")" || fail "could not make room for the previous files"
+mv "$work/current.dump" "$aside/db.dump" || fail "could not save the dump in $aside"
+for f in data keys skills; do
+  if [ -e "$f" ]; then
+    sudo -n mv "$f" "$aside/" || fail "could not save $f in $aside"
+    moved="$moved $f"
+  fi
+  if [ -d "$work/files/$f" ]; then
+    sudo -n mv "$work/files/$f" "$APP/" || fail "could not install $f"
+    installed="$installed $f"
+  fi
+done
+# Both names change together, or neither does. Neither name comes from the backup.
+d compose exec -T postgres psql -X -U artex -d postgres -v ON_ERROR_STOP=1 -c \
+  "BEGIN; ALTER DATABASE artex RENAME TO $old; ALTER DATABASE $next RENAME TO artex; COMMIT;" >/dev/null \
+  || fail "could not switch databases"
+staged=""
+d compose exec -T postgres dropdb -U artex "$old" || echo "the old database remains as $old" >&2
 [ -d skills ] || git checkout -- skills 2>/dev/null
 echo "replaced=$aside"
 '

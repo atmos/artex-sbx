@@ -114,8 +114,12 @@ database rows.
 **Treat a backup like a password.** It holds ARTEX's key and whatever is in
 `artex.env`, in plain text. Nothing encrypts it.
 
-`restore` does not delete what was there. It moves it to `~/artex-replaced-<time>/`
-in the guest. It takes the backup's allow-list only if yours is empty. Use
+`restore` needs room in the guest for both copies. It unpacks the files and loads a
+separate database before replacing anything. It saves the previous files and a
+database dump under `~/artex-replaced-<time>.<suffix>/` in the guest. If the restore
+fails after stopping ARTEX, run `up` to start it again.
+
+It takes the backup's allow-list only if yours is empty. Use
 `--allow-list` or `--no-allow-list` to choose. It does not put `artex.env` back: on a
 new machine, copy it out of the backup yourself.
 

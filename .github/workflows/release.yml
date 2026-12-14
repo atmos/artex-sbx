@@ -20,6 +20,8 @@ jobs:
           [ "v$said" = "$GITHUB_REF_NAME" ] || { echo "::error::the tag is $GITHUB_REF_NAME and bin/artex-sbx says $said"; exit 1; }
       - name: Command failure handling
         run: bash test/commands.sh
+      - name: Backup and restore with PostgreSQL
+        run: bash test/restore.sh
       - name: The boundary, loaded and tried
         run: test/boundary.sh
       - name: Release
