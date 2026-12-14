@@ -98,7 +98,10 @@ A backup is one `.tgz` file holding:
 - ARTEX's `data/`, `keys/` and `skills/` folders,
 - your `allow-list` and `artex.env`.
 
-It is not a disk image. `--cold` stops ARTEX while the files are read.
+`--cold` stops the panel and runner before dumping the database and reading the
+files. It refuses to proceed if task containers are still running. It restarts the
+services that were running, even if the backup fails. An existing backup file is
+replaced only when the new archive is complete.
 
 The file says which format it is (`format=1` in its `MANIFEST`). `restore` refuses a
 format it does not know, so an older script never half-reads a newer backup.

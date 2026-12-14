@@ -48,3 +48,65 @@ echo "ok    setup requires a successful stop and a closed firewall"
   cmd_allow_list test 10.9.9.9:4000 >/dev/null
 )
 echo "ok    a missing or failed connection test cannot pass"
+
+# Run the actual guest scripts in a scratch home. Use real tar files and stand
+# in for Docker so that failures can be triggered at each stage.
+mkdir -p "$workdir/guest/artex/data"
+echo original > "$workdir/guest/artex/data/config.json"
+cat > "$workdir/guest/stubs" <<'STUBS'
+record() {
+  echo "$1" >> "$HOME/events"
+  [ "${fail_at:-}" != "$1" ]
+}
+d() {
+  case "$*" in
+    "compose ps --services "*) echo artex ;;
+    "compose stop "*) record stop ;;
+    "compose start artex") record start ;;
+    "ps -q --filter "*) : ;;
+    "compose exec -T postgres pg_dump "*) record dump && echo contents ;;
+    "compose exec -T postgres postgres --version") echo "postgres (PostgreSQL) 16" ;;
+    *) fail "unexpected docker command: $*" ;;
+  esac
+}
+sudo() {
+  [ "$1" = -n ] || fail "unexpected sudo arguments"
+  shift
+  case "$1" in
+    tar) record files && "$@" ;;
+    *) fail "unexpected sudo command: $*" ;;
+  esac
+}
+STUBS
+run_guest_script() {
+  local script="$1"; shift
+  HOME="$workdir/guest" bash -c "$G_COMMON"'source "$HOME/stubs"'$'\n'"$script" -- "$@"
+}
+expect_events() {
+  local events
+  events="$(xargs < "$workdir/guest/events")"
+  [ "$events" = "$*" ] || die "expected $*, got $events"
+  : > "$workdir/guest/events"
+}
+(
+  guest_run() { run_guest_script "$@"; }
+  out="$workdir/saved.tgz"
+  make_backup "$out" cold >/dev/null
+  expect_events stop dump files start
+  tar -xOzf "$out" artex.tar | tar -xOf - db.dump | grep -qx contents
+  for stage in stop dump files; do
+    export fail_at="$stage"
+    expect_failure "backup failed in the guest" make_backup "$out" cold
+    case "$stage" in
+      stop) expect_events stop start ;;
+      dump) expect_events stop dump start ;;
+      files) expect_events stop dump files start ;;
+    esac
+  done
+  unset fail_at
+  tar() { case "$*" in *-czf*) return 1 ;; *) command tar "$@" ;; esac; }
+  expect_failure "could not write" make_backup "$out" hot
+  expect_events dump files
+  tar -tzf "$out" >/dev/null || die "a failed backup overwrote the previous one"
+)
+echo "ok    cold backups stop before the dump and resume on failure"

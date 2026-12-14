@@ -535,16 +535,29 @@ esac
 # Arguments: hot|cold, tag.
 G_BACKUP='mode="$1"; ref="$2"
 cd "$APP" || fail "there is no checkout"
-work="$(mktemp -d)" || fail "mktemp"; trap "sudo -n rm -rf \"$work\"" EXIT
+work="$(mktemp -d)" || fail "mktemp"
+running=""
+resume() {
+  local services="$running"
+  running=""
+  [ -z "$services" ] || d compose start $services >/dev/null || fail "could not restart $services after backup"
+}
+cleanup() { rm -rf "$work"; resume; }
+trap cleanup EXIT
+if [ "$mode" = cold ]; then
+  running="$(d compose ps --services --status running artex artex-runner)" || fail "could not check running services"
+  [ -z "$running" ] || d compose stop $running >/dev/null || fail "could not stop ARTEX for backup"
+  tasks="$(d ps -q --filter label=artex.managed_by=artex-runner)" || fail "could not check running tasks"
+  [ -z "$tasks" ] || fail "task containers are still running. Finish the tasks before a cold backup."
+fi
 d compose exec -T postgres pg_dump -U artex -d artex -Fc --no-owner --no-privileges > "$work/db.dump" || fail "pg_dump failed (is the stack up?)"
-was=no
-if [ "$mode" = cold ] && [ -n "$(d compose ps -q --status running artex 2>/dev/null)" ]; then was=yes; d compose stop artex artex-runner >/dev/null 2>&1; fi
 files=""; for f in data keys skills; do [ -e "$f" ] && files="$files $f"; done
 # tar exits 1 when a file changed under it, which a hot backup allows.
-sudo -n tar -C "$APP" -cf "$work/files.tar" $files; rc=$?
-[ "$was" = yes ] && d compose up -d --no-build --pull never >/dev/null 2>&1
-[ "$rc" -le 1 ] || fail "tar failed"
-sudo -n chown "$(id -u)" "$work/files.tar"
+sudo -n tar -C "$APP" -cf - $files > "$work/files.tar"; rc=$?
+resume
+if [ "$rc" -ne 0 ]; then
+  [ "$mode" = hot ] && [ "$rc" -eq 1 ] && tar -tf "$work/files.tar" >/dev/null || fail "tar failed"
+fi
 { echo "format=1"; echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "mode=$mode"; echo "arch=$(uname -m)"
   echo "postgres=$(d compose exec -T postgres postgres --version 2>/dev/null | awk "{ print \$3 }")"; echo "artex_ref=$ref"; } > "$work/MANIFEST"
 tar -C "$work" -cf - MANIFEST db.dump files.tar
@@ -1507,12 +1520,14 @@ cmd_shell() {
 # Its MANIFEST says which format it is. A file with no format line is format 1 (the
 # archived Mac version wrote those). A later format is refused, not guessed at.
 BACKUP_FORMAT=1
-make_backup() { # make_backup <file> <hot|cold>
-  local out="$1" mode="$2" tmp
+make_backup() ( # make_backup <file> <hot|cold>
+  local out="$1" mode="$2" tmp partial=""
+  [ ! -d "$out" ] || die "the backup needs a file name: $out is a directory"
   tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"; [ -z "$partial" ] || rm -f "$partial"' EXIT
   step "backing up ($mode)"
-  guest_run "$G_BACKUP" "$mode" "$ARTEX_REF" > "$tmp/artex.tar" || { rm -rf "$tmp"; die "the backup failed in the guest"; }
-  tar -tf "$tmp/artex.tar" >/dev/null 2>&1 || { rm -rf "$tmp"; die "what came back is not a backup"; }
+  guest_run "$G_BACKUP" "$mode" "$ARTEX_REF" > "$tmp/artex.tar" || die "the backup failed in the guest"
+  tar -tf "$tmp/artex.tar" >/dev/null 2>&1 || die "what came back is not a backup"
   cp "$ALLOW_LIST" "$tmp/allow-list"
   cp "$ENV_FILE" "$tmp/artex.env"
   {
@@ -1525,9 +1540,12 @@ make_backup() { # make_backup <file> <hot|cold>
     echo "mode=$mode"
   } > "$tmp/MANIFEST"
   mkdir -p "$(dirname "$out")"
-  ( umask 077; COPYFILE_DISABLE=1 tar -C "$tmp" -czf "$out" MANIFEST artex.tar allow-list artex.env )
-  rm -rf "$tmp"
-}
+  # Keep an existing backup intact until the new private file is complete.
+  umask 077
+  partial="$(mktemp "$out.tmp.XXXXXX")" || die "could not create a backup beside $out"
+  COPYFILE_DISABLE=1 tar -C "$tmp" -czf "$partial" MANIFEST artex.tar allow-list artex.env || die "could not write $out"
+  mv -f "$partial" "$out" || die "could not save $out"
+)
 cmd_backup() {
   local mode=hot out=""
   while [ $# -gt 0 ]; do
