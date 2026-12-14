@@ -1688,15 +1688,15 @@ cmd_destroy() {
     esac
     shift
   done
-  [ "$yes" = yes ] || die "this deletes the guest with all of ARTEX's data ($DISK), the tap, the table and the cached image. Say so with --yes (a backup is taken first when ARTEX is up)."
+  [ "$yes" = yes ] || die "this deletes the guest with all of ARTEX's data ($DISK), the tap, the table and the cached image. Say so with --yes to back up first."
   init_state
-  if [ "$backup" = yes ] && guest_answers && [ "$(guest_run "$G_STATUS" | value health)" = 200 ]; then
-    local out="$BACKUPS/artex-before-destroy-$(now).tgz"
+  if [ "$backup" = yes ] && [ "$(vm_state)" != absent ]; then
+    local health out
+    guest_answers && health="$(guest_run "$G_STATUS" | value health)" && [ "$health" = 200 ] \
+      || die "cannot back up an unavailable ARTEX. The disk is kept. Run $CTL up first, or $CTL destroy --yes --no-backup to delete it without a backup."
+    out="$BACKUPS/artex-before-destroy-$(now).tgz"
     make_backup "$out" cold
     info "backup: $out"
-  elif [ "$backup" = yes ] && [ "$(vm_state)" != absent ]; then
-    warn "ARTEX is not up, so no backup was taken. Stop here (Ctrl-C) within 10 seconds to keep what is there."
-    sleep 10
   fi
   stop_tunnel
   local pid
@@ -1833,7 +1833,7 @@ $CTL $CTL_VERSION: ARTEX $ARTEX_REF, whole, in a QEMU guest on a Linux host
   $CTL psql                psql on ARTEX's database
   $CTL backup [--cold] [f] database, data, keys, skills, allow-list: one file
   $CTL restore <file>      into the guest (made if there is none)
-  $CTL destroy --yes       backup, then remove the guest, the tap and the table
+  $CTL destroy --yes [--no-backup]   back up first unless skipped, then remove the guest, the tap and the table
 
   $CTL network-allow-list list
   $CTL network-allow-list add <url | host:port> [note]

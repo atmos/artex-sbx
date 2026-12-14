@@ -124,7 +124,9 @@ or `--no-allow-list` to choose. It checks imported entries before starting the
 guest and applies them after restoring the data. On a new machine, copy
 `artex.env` out of the backup yourself.
 
-`destroy --yes` takes a backup first when ARTEX is up. `--no-backup` skips it.
+`destroy --yes` keeps the guest disk if it cannot take a cold backup. If ARTEX
+is down, run `up` first. To delete the guest without taking a backup, use
+`destroy --yes --no-backup`.
 
 **Moving to another machine.** Install the script there and `restore` the file. A
 backup made by the archived Mac version has the same format, though restoring one has

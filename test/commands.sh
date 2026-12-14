@@ -146,3 +146,20 @@ echo "ok    cold backups stop before the dump and resume on failure"
   grep -Fq "its own budget: 25 MB" "$RULES"
 )
 echo "ok    only a successful restore can adopt a validated allow-list"
+
+(
+  # Exercise deletion only on this test's empty disk, with no network or VM.
+  stop_tunnel() { :; }
+  boundary_down() { :; }
+  qemu_pid() { return 1; }
+  : > "$DISK"
+  expect_failure "disk is kept" cmd_destroy --yes
+  [ -f "$DISK" ] || die "destroy deleted a stopped guest"
+  guest_answers() { return 0; }
+  guest_run() { echo health=200; return 255; }
+  expect_failure "disk is kept" cmd_destroy --yes
+  [ -f "$DISK" ] || die "destroy ignored an SSH failure"
+  cmd_destroy --yes --no-backup >/dev/null
+  [ ! -f "$DISK" ] || die "destroy ignored --no-backup"
+)
+echo "ok    destroy requires a backup or an explicit opt-out"
