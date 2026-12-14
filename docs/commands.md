@@ -151,8 +151,9 @@ Every command works this way. A few things to know:
 - **`backup`** writes its file on the far machine and says so. A path you give is a
   path there.
 - **`restore <file>`** takes a file on this machine if there is one by that name,
-  copies it over and restores it. Otherwise the path is one on the far machine. This is
-  how a backup on your own machine gets to the Linux host.
+  copies it over and restores it. The remote shell removes that temporary copy
+  when the command exits. Otherwise the path is one on the far machine and the
+  original file stays there.
 - **Settings** in your shell (`ARTEX_SBX_UP_KBIT` and the like) go along, except the
   state folder and `ARTEX_SBX_BIND`, which are about this machine.
 - **`down`** also closes this machine's tunnel.

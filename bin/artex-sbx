@@ -1753,7 +1753,7 @@ via_host() {
     done
   fi
 
-  local args=("$@") show=yes i
+  local args=("$@") show=yes i upload=""
   case "$cmd" in
     open|view)
       [ "${2:-}" != "--print" ] || show=no
@@ -1763,8 +1763,11 @@ via_host() {
       for i in "${!args[@]}"; do
         [ "$i" -gt 0 ] && [ -f "${args[$i]}" ] || continue
         step "copying ${args[$i]} to $host"
-        ssh "${hopts[@]}" "$host" "umask 077; cat > .cache/artex-sbx/restore.tgz" < "${args[$i]}" || die "could not copy the backup to $host"
-        args[$i]=".cache/artex-sbx/restore.tgz"
+        upload="$(ssh "${hopts[@]}" "$host" 'f=$(mktemp .cache/artex-sbx/restore.XXXXXXXX) || exit 1
+          if cat > "$f"; then echo "$f"; else rm -f "$f"; exit 1; fi' < "${args[$i]}")" \
+          || die "could not copy the backup to $host"
+        [[ "$upload" =~ ^\.cache/artex-sbx/restore\.[A-Za-z0-9]{8}$ ]] || die "unexpected upload path from $host"
+        args[$i]="$upload"
         break
       done ;;
   esac
@@ -1776,6 +1779,9 @@ via_host() {
     line="$line $(printf '%q' "$k=${!k}")"
   done < <(env | sed -n 's/^\(ARTEX_SBX_[A-Z_]*\)=.*/\1/p'; [ -z "${NO_COLOR:-}" ] || echo NO_COLOR)
   line="$line $(printf '%q' "ARTEX_SBX_VIA=$lweb $lproxy") bash $there$(quoted "${args[@]}")"
+  # A local backup contains secrets. Keep the remote shell around to remove
+  # only this invocation's upload, whether restore succeeds or fails.
+  if [ -n "$upload" ]; then line="trap 'rm -f $upload' 0; ${line#exec }"; fi
   # With a terminal here there is one there: sudo can ask, a shell is a shell.
   local tty="" rc=0
   if [ -t 0 ] && [ -t 1 ]; then tty="-t"; fi

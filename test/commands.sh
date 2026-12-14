@@ -163,3 +163,33 @@ echo "ok    only a successful restore can adopt a validated allow-list"
   [ ! -f "$DISK" ] || die "destroy ignored --no-backup"
 )
 echo "ok    destroy requires a backup or an explicit opt-out"
+
+(
+  cd "$workdir"
+  STATE=local
+  self="$workdir/client"
+  mkdir -p far/.cache/artex-sbx
+  echo existing > far/.cache/artex-sbx/restore.tgz
+  echo archive > "local backup.tgz"
+  cat > "$self" <<'CLIENT'
+case "$1" in
+  restore)
+    [ "$(cat "$2")" = archive ] || exit 1
+    echo "$2" >> received
+    exit "${result:-0}" ;;
+  _ports) echo "8787 8788" ;;
+esac
+CLIENT
+  port_free() { return 0; }
+  ssh() (
+    cd far
+    case "$*" in *" -N "*) return 0 ;; esac
+    bash -c "${!#}"
+  )
+  via_host box restore "local backup.tgz" >/dev/null
+  result=17 via_host box restore "local backup.tgz" >/dev/null && die "lost remote failure" || [ "$?" = 17 ]
+  [ "$(sort -u far/received | wc -l)" -eq 2 ] || die "uploads reused a path"
+  while read -r path; do [ ! -e "far/$path" ] || die "remote copy left behind"; done < far/received
+  [ "$(cat far/.cache/artex-sbx/restore.tgz)" = existing ] || die "overwrote an existing file"
+)
+echo "ok    remote restore cleans up its own upload on success and failure"
