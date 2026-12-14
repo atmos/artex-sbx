@@ -663,13 +663,18 @@ plumb() {
 
 is_ipv4() {
   local IFS=. o
+  case "$1" in *[!0-9.]*) return 1 ;; esac
   printf '%s' "$1" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' || return 1
-  for o in $1; do [ "$o" -le 255 ] || return 1; done
+  for o in $1; do
+    case "$o" in 0?*) return 1 ;; esac
+    [ "$o" -le 255 ] || return 1
+  done
 }
 # parse_endpoint <url | host:port>  ->  EP_HOST EP_PORT EP_SHOWN
 parse_endpoint() {
   local in="$1" rest scheme host port
   case "$in" in
+    *[[:cntrl:]]*) die "an endpoint must be a single line without control characters" ;;
     http://*)  scheme=http;  rest="${in#http://}" ;;
     https://*) scheme=https; rest="${in#https://}" ;;
     tcp://*)   scheme=tcp;   rest="${in#tcp://}" ;;
@@ -691,6 +696,7 @@ parse_endpoint() {
   fi
   case "$port" in ""|*[!0-9]*) die "not a port: $port" ;; esac
   [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || die "not a port: $port"
+  port=$((10#$port))
   host="$(printf '%s' "$host" | tr 'A-Z' 'a-z')"
   if is_ipv4 "$host"; then
     case "$host" in
@@ -713,6 +719,13 @@ parse_endpoint() {
     https) if [ "$port" = 443 ]; then EP_SHOWN="https://$host"; else EP_SHOWN="https://$host:$port"; fi ;;
     *)     EP_SHOWN="$host:$port" ;;
   esac
+}
+# Both fields must describe the same single endpoint. Only the validated address
+# and port may become part of the rules loaded by root.
+check_entry() {
+  local EP_HOST EP_PORT EP_SHOWN
+  parse_endpoint "$2"
+  [ "$1" = "$EP_HOST:$EP_PORT" ] && [ "$2" = "$EP_SHOWN" ] || die "invalid allow-list entry for $2"
 }
 al_has() { awk -F'\t' -v k="$1" '$1 == k { f = 1 } END { exit !f }' "$ALLOW_LIST"; }
 # Whether the list opens host:port: as an entry itself, or as an address one of its
@@ -761,8 +774,10 @@ write_policy() {
   for a in $BUILD_DNS; do is_ipv4 "$a" || die "ARTEX_SBX_BUILD_DNS: not an IPv4 address: $a"; done
   while IFS=$'\t' read -r key shown note own; do
     [ -n "$key" ] || continue
+    check_entry "$key" "$shown"
     host="${key%:*}"; port="${key##*:}"
     for a in $(addresses_of "$host"); do
+      is_ipv4 "$a" || die "invalid address for $host"
       pairs="$pairs$a . $port"$'\n'
       case "$own" in ""|*[!0-9]*) ;; *) owns="$owns$a $port $own"$'\n' ;; esac
     done
@@ -1598,7 +1613,18 @@ cmd_backup() {
   echo "$out ($(du -h "$out" | awk '{print $1}'))"
   info "it holds ARTEX's keys and whatever artex.env holds: keep it as you would a password."
 }
-cmd_restore() {
+# Validate the backup before starting the guest. Older lists have no budget column.
+import_allow_list() {
+  local key shown note own
+  awk -F'\t' -v OFS='\t' 'NF {
+    if (NF > 4 || !$1 || !$2 || seen[$1]++ || ($4 != "" && $4 != "-" && $4 !~ /^(0|[1-9][0-9]*)$/)) exit 1
+    print $1, $2, ($3 == "" ? "-" : $3), ($4 == "" ? "-" : $4)
+  }' | while IFS=$'\t' read -r key shown note own; do
+    check_entry "$key" "$shown"
+    printf '%s\t%s\t%s\t%s\n' "$key" "$shown" "$note" "$own"
+  done
+}
+cmd_restore() (
   local file="" adopt=ask
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1611,13 +1637,18 @@ cmd_restore() {
   done
   [ -n "$file" ] && [ -f "$file" ] || die "usage: $CTL restore <file> [--allow-list | --no-allow-list]"
   init_state
-  local tmp; tmp="$(mktemp -d)"
-  tar -C "$tmp" -xzf "$file" || { rm -rf "$tmp"; die "could not read $file"; }
-  [ -f "$tmp/artex.tar" ] && [ -f "$tmp/MANIFEST" ] || { rm -rf "$tmp"; die "not a backup of this tool: $file"; }
+  local tmp staged="" part
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"; [ -z "$staged" ] || rm -f "$staged"' EXIT
+  tar -C "$tmp" -xzf "$file" || die "could not read $file"
+  for part in MANIFEST artex.tar allow-list; do
+    [ ! -L "$tmp/$part" ] || die "unexpected link in backup: $part"
+  done
+  [ -f "$tmp/artex.tar" ] && [ -f "$tmp/MANIFEST" ] || die "not a backup of this tool: $file"
   local format; format="$(value format < "$tmp/MANIFEST")"
   case "${format:-1}" in
     1) ;;
-    *) rm -rf "$tmp"; die "$file is a backup in format $format, and this $CTL ($CTL_VERSION) reads format $BACKUP_FORMAT: a newer $CTL wrote it, and restores it" ;;
+    *) die "$file is a backup in format $format, and this $CTL ($CTL_VERSION) reads format $BACKUP_FORMAT: a newer $CTL wrote it, and restores it" ;;
   esac
   local ref; ref="$(value artex_ref < "$tmp/MANIFEST")"
   [ "$ref" = "$ARTEX_REF" ] || warn "the backup is of ARTEX ${ref:-?}; this runs $ARTEX_REF. ARTEX migrates its database forward, not back."
@@ -1625,24 +1656,27 @@ cmd_restore() {
     if [ "$(al_count)" -eq 0 ]; then adopt=yes; else adopt=no; fi
   fi
   if [ "$adopt" = yes ] && [ -f "$tmp/allow-list" ]; then
-    # Only the first four columns of each line, and the fourth only when it is a budget.
-    awk -F'\t' -v OFS='\t' 'NF { print $1, $2, ($3 == "" ? "-" : $3), ($4 ~ /^[0-9]+$/ ? $4 : "-") }' "$tmp/allow-list" > "$ALLOW_LIST"
-    info "allow-list: taken from the backup ($(al_count) entries)"
+    staged="$(mktemp "$ALLOW_LIST.XXXXXX")"
+    import_allow_list < "$tmp/allow-list" > "$staged" || die "invalid backup allow-list. Use --no-allow-list to keep this machine's list."
   elif [ -f "$tmp/allow-list" ] && ! cmp -s "$tmp/allow-list" "$ALLOW_LIST"; then
     info "allow-list: this machine's is kept. The backup's differs; --allow-list takes it instead."
   fi
-  bring_up
+  ( bring_up )  # A first build installs its own EXIT trap.
   step "restoring into the guest"
   local there="/home/$GUEST_USER/.artex-restore.tar"
-  gssh "umask 077; cat > $there" < "$tmp/artex.tar" || { rm -rf "$tmp"; die "could not copy the backup into the guest"; }
-  rm -rf "$tmp"
+  gssh "umask 077; cat > $there" < "$tmp/artex.tar" || die "could not copy the backup into the guest"
   local replaced
   replaced="$(guest_run "$G_RESTORE" "$there" | value replaced)" || die "the restore failed in the guest"
   [ -n "$replaced" ] || die "the restore failed in the guest"
+  if [ -n "$staged" ]; then
+    mv -f "$staged" "$ALLOW_LIST"
+    apply_allow_list
+    info "allow-list: taken from the backup ($(al_count) entries)"
+  fi
   guest_run "$G_UP" 300 "$GUEST_IP" >/dev/null || die "restored, but ARTEX did not come back. See: $CTL logs"
   echo "restored. What was there before is in the guest at $replaced."
   echo "$(web_url): log in with the password that backup had."
-}
+)
 
 cmd_destroy() {
   local yes=no backup=yes

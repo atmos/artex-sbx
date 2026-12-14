@@ -110,3 +110,39 @@ expect_events() {
   tar -tzf "$out" >/dev/null || die "a failed backup overwrote the previous one"
 )
 echo "ok    cold backups stop before the dump and resume on failure"
+
+(
+  bring_up() { touch "$workdir/started"; }
+  gssh() { cat >/dev/null; }
+  guest_run() {
+    if [ "$1" = "$G_RESTORE" ]; then
+      [ "${reject:-}" != restore ] || return 1
+      echo replaced=previous
+    fi
+  }
+  boundary_there() { return 1; }
+  guest_answers() { return 1; }
+  original=$'10.9.9.9:4000\t10.9.9.9:4000\tlocal'
+  printf '%s\n' "$original" > "$ALLOW_LIST"
+  out="$workdir/import.tgz"
+  mkdir "$workdir/unpacked"
+  tar -C "$workdir/unpacked" -xzf "$workdir/saved.tgz"
+  package_list() {
+    printf '%s\n' "$1" > "$workdir/unpacked/allow-list"
+    tar -C "$workdir/unpacked" -czf "$out" MANIFEST artex.tar allow-list
+  }
+  package_list $'10.9.9.9:4001\t10.9.9.9:4000\tmismatch'
+  expect_failure "invalid backup allow-list" cmd_restore "$out" --allow-list
+  package_list $'10.9.9.9:4001-4002\t10.9.9.9:4001-4002\trange'
+  expect_failure "invalid backup allow-list" cmd_restore "$out" --allow-list
+  [ ! -f "$workdir/started" ] || die "invalid allow-list reached the guest"
+  package_list $'10.9.9.9:443\thttps://10.9.9.9\told entry\n10.9.9.9:4001\t10.9.9.9:4001\tnew entry\t25'
+  reject=restore expect_failure "restore failed in the guest" cmd_restore "$out" --allow-list
+  [ "$(cat "$ALLOW_LIST")" = "$original" ] || die "failed restore replaced the list"
+  cmd_restore "$out" --no-allow-list >/dev/null
+  [ "$(cat "$ALLOW_LIST")" = "$original" ] || die "restore ignored --no-allow-list"
+  cmd_restore "$out" --allow-list >/dev/null
+  grep -Fq "10.9.9.9 . 443" "$RULES"
+  grep -Fq "its own budget: 25 MB" "$RULES"
+)
+echo "ok    only a successful restore can adopt a validated allow-list"

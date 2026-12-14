@@ -119,9 +119,10 @@ separate database before replacing anything. It saves the previous files and a
 database dump under `~/artex-replaced-<time>.<suffix>/` in the guest. If the restore
 fails after stopping ARTEX, run `up` to start it again.
 
-It takes the backup's allow-list only if yours is empty. Use
-`--allow-list` or `--no-allow-list` to choose. It does not put `artex.env` back: on a
-new machine, copy it out of the backup yourself.
+`restore` takes the backup's allow-list only if yours is empty. Use `--allow-list`
+or `--no-allow-list` to choose. It checks imported entries before starting the
+guest and applies them after restoring the data. On a new machine, copy
+`artex.env` out of the backup yourself.
 
 `destroy --yes` takes a backup first when ARTEX is up. `--no-backup` skips it.
 
