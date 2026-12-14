@@ -11,7 +11,16 @@ sudo dnf install qemu-system-x86-core qemu-img nftables iproute openssh-clients 
 
 You must be allowed to use `/dev/kvm`. On most systems that means being in the `kvm`
 group: `sudo usermod -aG kvm $USER`, then log in again. `up` says which of these is
-missing.
+missing, and for `/dev/kvm` which reason it is: no device (virtualization off in the
+firmware, or the module not loaded), not in the group that owns it, or in the group
+but in a login that began before. That last one catches a shared ssh connection too:
+`ssh -O exit <host>` closes it. With Ansible:
+
+```yaml
+- ansible.builtin.user: { name: "{{ ansible_user_id }}", groups: [kvm], append: true }
+  become: true
+- ansible.builtin.meta: reset_connection
+```
 
 Install the script into `~/.local/bin`. It is one file, and this needs no git:
 

@@ -188,8 +188,41 @@ need_tools() {
        Debian, Ubuntu:  sudo apt install qemu-system-x86 qemu-utils nftables iproute2 openssh-client curl genisoimage
        Fedora:          sudo dnf install qemu-system-x86-core qemu-img nftables iproute openssh-clients curl genisoimage
        Arch:            sudo pacman -S qemu-base nftables iproute2 openssh curl cdrtools"
-  [ -r /dev/kvm ] && [ -w /dev/kvm ] \
-    || die "you may not use /dev/kvm (or this host has none). Mostly: sudo usermod -aG kvm $(id -un), then log in again"
+  need_kvm
+}
+# /dev/kvm, readable and writable by this user. When it is not, say which of the
+# reasons it is: each has a different remedy.
+need_kvm() {
+  local dev=/dev/kvm me owner group mode
+  [ -r "$dev" ] && [ -w "$dev" ] && return 0
+  me=$(id -un)
+  if [ ! -e "$dev" ]; then
+    if ! grep -qE '^flags.*\b(vmx|svm)\b' /proc/cpuinfo 2>/dev/null; then
+      die "this host has no $dev, and its CPU shows neither vmx nor svm.
+       Hardware virtualization is off in the firmware (Intel VT-x, AMD-V or SVM), or this
+       host is itself a virtual machine without nested virtualization."
+    fi
+    die "this host has no $dev, though its CPU has hardware virtualization: the KVM module is not loaded.
+       Now:        sudo modprobe $(grep -qw vmx /proc/cpuinfo && echo kvm_intel || echo kvm_amd)
+       And if that is refused, look at: sudo dmesg | grep -i kvm"
+  fi
+  owner=$(stat -c %U "$dev" 2>/dev/null) group=$(stat -c %G "$dev" 2>/dev/null) mode=$(stat -c %a "$dev" 2>/dev/null)
+  # In the group as the system has it, but not in this login: it began before the change.
+  if [ -n "$group" ] && id -nG "$me" 2>/dev/null | tr ' ' '\n' | grep -qx "$group"; then
+    die "$me is in the group $group, which owns $dev, but this login began before that: log in again.
+       Over ssh, a shared connection (ControlMaster) is still the old login. Close it from
+       where you ran this:  ssh -O exit <host>
+       On this host itself, without logging out:  sg $group -c '$CTL up'"
+  fi
+  case "$mode" in
+    *[67]?) : ;;
+    *) die "$dev is $owner:$group with mode $mode, which does not let its group read and write it.
+       It is 660 for the group kvm where udev's rules are the stock ones: something here changed them." ;;
+  esac
+  die "$me may not use $dev: it is $owner:$group with mode $mode, and $me is not in the group $group.
+       $me is in: $(id -nG "$me" 2>/dev/null)
+       Now:        sudo usermod -aG $group $me    and then log in again
+       Ansible:    ansible.builtin.user: { name: $me, groups: [$group], append: true }"
 }
 
 # ---- ssh to the guest -------------------------------------------------------------
