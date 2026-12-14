@@ -5,20 +5,33 @@ this script, and ARTEX has not been started by it. What has been run, in Decembe
 
 - **The boundary, in a Linux kernel.** [`test/boundary.sh`](../test/boundary.sh) loads
   the table as the script writes it and sends packets at it, with a network namespace
-  in the guest's place on `artex0`. It needs only Docker, and `.github/workflows/test.yml` runs it when the script changes.
-  It was run on a 7.0 kernel with nftables 1.0.9, as three kinds of host: one that
-  forwards already, one that forwards nothing, and one whose iptables drops forwarded
-  packets by default. On each:
-  - an allow-list entry opens, and another port of the same host does not;
-  - the host's own ports are dropped on every one of its addresses, and so is ping;
-  - nothing from outside opens a connection to the guest, and the host's ssh does;
-  - the rate and both kinds of hourly budget hold a transfer to what they say;
-  - a removed entry is dropped from the next packet;
-  - the build window opens DNS at the build servers and the public web, and nothing
-    private or on the host. An allow-list change while it is open leaves it open;
-  - with the table deleted, nothing is routed beyond the host;
-  - `down` leaves no tap, no table, no routing rule and no iptables rule, and
-    forwarding as it was.
+  in the guest's place on `artex0`. It needs Docker. The original three configurations
+  ran on a 7.0 kernel with nftables 1.0.9. The five configurations now cover
+  a host that already forwards, one that forwards nothing, one whose iptables
+  drops forwarded packets by default, and hosts with strict and loose reverse-path
+  filtering.
+  - An allow-list entry opens, and another port of the same host stays closed.
+  - The host's own ports stay closed even on a listed address, and ping is dropped.
+  - Only the host can start an ssh connection to the guest.
+  - Transfers stay within the rate and both kinds of hourly budget.
+  - Removing an entry blocks the next packet.
+  - The build window opens DNS at the build servers and the public web. Private
+    addresses stay blocked unless listed. Changing the list preserves the deadline.
+  - With the table deleted, nothing is routed beyond the host.
+  - `status` reports the live build window even if the rules file differs.
+  - `down` removes the tap, table and sandbox rules, restores forwarding and
+    `src_valid_mark`, and leaves unrelated rules at the same priority in place.
+- **Command failures.** [`bash test/commands.sh`](../test/commands.sh) runs with
+  temporary state and stand-ins for the guest, sudo, Docker and ssh. It checks
+  build failures, incomplete connection tests, cold backup ordering, allow-list
+  imports, deletion without a backup and remote restore cleanup. It ran under
+  macOS Bash 3.2 and Ubuntu 24.04.
+- **Backup and restore with PostgreSQL 16.** [`bash test/restore.sh`](../test/restore.sh)
+  uses the guest scripts in a disposable container with sample files and a real
+  database. It checks a round trip and reads the recovery copy back. It also
+  checks that corrupt archives and failed dumps, file moves and database swaps
+  leave the original rows and files intact. It substitutes local commands for
+  Compose and sudo.
 - **The guest's first boot, under emulation.** The same script with QEMU's `accel=kvm`
   swapped for `tcg`, in a container on a Mac: the pinned image and its checksum, the
   disk, the seed, cloud-init, the fixed address, ssh with the key and the host key
@@ -31,9 +44,10 @@ this script, and ARTEX has not been started by it. What has been run, in Decembe
   the copy of the script, the settings that go along, arguments with spaces, and
   `status`. Under bash 3.2.
 
-Not tested: KVM itself, sudo asking for a password, the build of ARTEX's four images,
-ARTEX starting, the model profile, backup and restore, firewalld, and `--host` over a
-real ssh connection with its tunnel.
+The [test workflow](../.github/workflows/test.yml) runs all three scripts.
+KVM, interactive sudo, the full image build, ARTEX startup, the model profile,
+backup and restore of a live ARTEX stack, firewalld and a real `--host` ssh tunnel
+remain untested.
 
 The archived Mac version was run for real, with a model and two agent tasks. Its
 record is in [the archive](../archive/mac/docs/what-was-tested.md). None of it carries
