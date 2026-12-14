@@ -857,7 +857,8 @@ ip link set "$tap" up
 sysctl -qw "net.ipv6.conf.$tap.disable_ipv6=1" 2>/dev/null || true
 sysctl -qw net.ipv4.ip_forward=1
 sysctl -qw net.ipv4.conf.all.src_valid_mark=1
-while ip rule del pref "$pref" 2>/dev/null; do :; done
+# Preferences are shared. Leave other rules at this priority alone.
+while ip rule del pref "$pref" iif "$tap" fwmark 0/0xffffffff unreachable 2>/dev/null; do :; done
 ip rule add pref "$pref" iif "$tap" fwmark 0/0xffffffff unreachable
 if command -v iptables >/dev/null 2>&1 && iptables -w -S FORWARD 2>/dev/null | grep -q "^-P FORWARD DROP"; then
   for way in -i -o; do
@@ -877,7 +878,7 @@ boundary_down() {
   root bash -c 'tap="$1"; table="$2"; pref="$3"; ours="$4"; mark="$5"
 ip link del "$tap" 2>/dev/null
 nft delete table inet "$table" 2>/dev/null
-while ip rule del pref "$pref" 2>/dev/null; do :; done
+while ip rule del pref "$pref" iif "$tap" fwmark 0/0xffffffff unreachable 2>/dev/null; do :; done
 if command -v iptables >/dev/null 2>&1; then
   for way in -i -o; do
     while iptables -w -D FORWARD "$way" "$tap" -m comment --comment artex-sbx -j ACCEPT 2>/dev/null; do :; done

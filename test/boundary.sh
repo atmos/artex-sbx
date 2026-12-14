@@ -61,6 +61,8 @@ set +e +u +o pipefail
 quiet() { "$@" 2>&1 | sed 's/^/      /'; }
 
 quiet eval 'init_state; cmd_allow_list add 10.9.9.9:4000 sink'
+# Another application can have rules at the same priority before and during a run.
+ip rule add pref "$ROUTE_PREF" from 192.0.2.1 lookup main || exit 9
 ( init_state; resolve_names; boundary_up closed ) 2>&1 | sed 's/^/      /'
 
 # The script made a tap. A tap carries packets only with QEMU on it, so a veth of the
@@ -90,6 +92,7 @@ between() { # between <n> <low> <high> <what>
 }
 
 echo "  closed, with one entry"
+ip rule | grep -q "^$ROUTE_PREF:.*from 192\.0\.2\.1 " && ok "up kept the host's routing rule" || bad "up removed the host's routing rule"
 expect open    10.9.9.9 4000 "on the allow-list"
 expect blocked 10.9.9.9 4001 "another port of the same host"
 expect blocked 9.9.9.9 443 "public, not listed"
@@ -148,10 +151,12 @@ expect blocked 9.9.9.9 443 "nothing is routed without the table"
 cmd_status | grep -q "is NOT loaded" && ok "status says the table is not loaded" || bad "status: $(cmd_status | sed -n 2p)"
 
 echo "  down"
+ip rule add pref "$ROUTE_PREF" from 192.0.2.2 lookup main || exit 9
 ( boundary_down ) 2>&1 | sed 's/^/      /'
 ip link show artex0 >/dev/null 2>&1 && bad "the tap is still there" || ok "the tap is gone"
 nft list tables | grep -q "$NFT_TABLE" && bad "the table is still there" || ok "the table is gone"
-ip rule | grep -q "^$ROUTE_PREF:" && bad "the routing rule is still there" || ok "the routing rule is gone"
+ip rule | grep -q "^$ROUTE_PREF:.*iif $TAP" && bad "the routing rule is still there" || ok "the routing rule is gone"
+ip rule | grep -q "^$ROUTE_PREF:.*from 192\.0\.2\.2 " && ok "down kept the host's routing rule" || bad "down removed the host's routing rule"
 iptables -S FORWARD 2>/dev/null | grep -q artex-sbx && bad "iptables rules are still there" || ok "no iptables rule is left"
 [ "$(cat /proc/sys/net/ipv4/ip_forward)" = "$forwarding_before" ] && ok "forwarding is $forwarding_before, as it was" \
   || bad "forwarding was $forwarding_before and is $(cat /proc/sys/net/ipv4/ip_forward)"
