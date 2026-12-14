@@ -1,0 +1,43 @@
+# Settings
+
+| Variable | Default | What it sets |
+| --- | --- | --- |
+| `ARTEX_SBX_STATE` | `~/.local/state/artex-sandbox-ctl`, or the checkout's `state/` if it has one | The state folder |
+| `ARTEX_SBX_MEMORY_MB`, `_CPUS`, `_DISK_GB` | 24576, 6, 36 | The guest's size. Fixed when the guest is made |
+| `ARTEX_SBX_SSH_PORT` | 8722 | The Mac's loopback port for the guest's ssh. If it is taken, the next free one is used |
+| `ARTEX_SBX_SUBNET` | `192.168.161` | The small network between the guest and its relay, inside the guest |
+| `ARTEX_SBX_BIND` | `127.0.0.1` | Where the web tunnel listens |
+| `ARTEX_SBX_BUILD_MINUTES`, `_BUILD_DNS` | 90, `1.1.1.1 9.9.9.9` | The build window |
+| `ARTEX_SBX_UP_KBIT` | 1000 | The most the guest may send, in kbit/s, over all its connections together. 0 is no limit |
+| `ARTEX_SBX_UP_HOUR_MB` | 200 | The most the guest may send to one address and port in an hour, in MB. 0 is no limit. An entry can have its own: `network-allow-list budget` |
+| `ARTEX_SBX_REPO` | upstream | A mirror to clone from. The commit is still checked |
+
+The two sending limits are written into the gate's policy whenever a command writes
+it: `up`, `setup` and every `network-allow-list` change. Set them the same way each
+time, in your shell's profile for one, or the next command puts the defaults back.
+
+## artex.env and the model
+
+`state/artex.env` is ARTEX's environment: the model's provider, address, name and key.
+It is copied into the guest at `up` and `restart`. The two secrets Compose needs, the
+database password and the runner token, are made in the guest at first setup and never
+leave it.
+
+A model on a private address needs two things: its address on the allow-list, and
+`ARTEX_LLM_PRIVATE_ENDPOINTS=<host>:<port>` in `artex.env`.
+
+**The model also shows in the web UI.** ARTEX v0.7.1 runs tasks on a model set in its
+environment, but System > LLM lists only the profiles in its database, so the model
+looks unset there. To fix that, `up` and `restart` save the model from `artex.env` as
+a profile named `artex.env` and print it.
+
+- The profile is written when it is missing, or when the model, address or key in
+  `artex.env` changed.
+- It becomes the active profile only if there is none.
+- Edits you make in the UI stay until `artex.env` changes again.
+- If you delete the profile, the next `up` writes it back. To drop the model, take it
+  out of `artex.env`.
+- Writing the profile restarts the panel once, because ARTEX reads its profiles and
+  seals keys when it starts.
+- A `bedrock-gateway` model is left to the environment.
+- With no key in `artex.env`, `up` says so and writes nothing.

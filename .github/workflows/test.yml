@@ -1,0 +1,22 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+    paths: ["bin/**", "test/**", ".github/workflows/test.yml"]
+  pull_request:
+    paths: ["bin/**", "test/**", ".github/workflows/test.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  boundary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax
+        run: bash -n bin/artex-sbx && shellcheck -S error bin/artex-sbx
+      - name: The boundary, loaded and tried
+        run: test/boundary.sh

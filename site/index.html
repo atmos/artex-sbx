@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>artex-sbx: run ARTEX on a Linux host</title>
+<meta name="description" content="Run ARTEX with confidence. One script gives ARTEX a machine of its own on a Linux host, behind an allow-list the kernel enforces, with one-file backups.">
+<meta name="theme-color" content="#150b1f">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Run ARTEX with confidence.">
+<meta property="og:description" content="artex-sbx gives ARTEX a machine of its own on a Linux host, where it sees none of your work unless you say so.">
+<meta property="og:url" content="https://atmos.org/artex-sbx/">
+<meta property="og:image" content="https://atmos.org/artex-sbx/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The open-switch mark, ARTEX-SBX, and the headline: Run ARTEX with confidence.">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+:root{color-scheme:dark}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;background:#150b1f;color:#efe7f5;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:#f4ecfa}
+a:hover{color:#6fe04a}
+:focus-visible{outline:2px solid #6fe04a;outline-offset:3px}
+h1,h2,h3,p,ul{margin:0}
+ul{padding:0;list-style:none}
+
+.page{max-width:1080px;margin:0 auto;padding:20px 20px 56px;display:flex;flex-direction:column;gap:40px}
+.section{display:flex;flex-direction:column}
+.lbl{font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:500;color:#b3a3c4}
+.section>.lbl{padding-bottom:10px}
+
+/* hero */
+.hero{display:flex;flex-direction:column;gap:18px}
+.hero h1{font-size:clamp(36px,9.5vw,76px);line-height:1.02;letter-spacing:-.025em;font-weight:700}
+
+/* what ARTEX can reach */
+.thing{border-top:1px solid #45305a;padding:14px 0;display:flex;gap:16px;align-items:flex-start}
+.thing:last-child{border-bottom:1px solid #45305a}
+.thing div{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.thing h3{font-size:16px;line-height:1.3;font-weight:700}
+.thing p{font-size:14px;color:#b3a3c4}
+.light{flex:none;font-size:10.5px;font-weight:700;letter-spacing:.12em;padding-top:4px;display:flex;align-items:center;gap:7px}
+.light::before{content:"";width:8px;height:8px;border-radius:50%;background:#45305a}
+.thing.on .light{color:#6fe04a}
+.thing.on .light::before{background:#6fe04a;box-shadow:0 0 0 3px rgba(111,224,74,.25)}
+
+/* quickstart */
+.step{border-top:1px solid #45305a;padding:14px 0;display:flex;flex-direction:column;gap:4px}
+.step code{font:500 13px ui-monospace,"SF Mono",Menlo,Consolas,monospace;color:#f2c230;overflow-wrap:anywhere}
+.step p{font-size:15px}
+.step>a{font-size:16px;font-weight:700;align-self:flex-start}
+.aside{border-top:1px solid #45305a;padding-top:14px;font-size:15px;color:#b3a3c4}
+
+/* where the separation stops */
+.row{border-top:1px solid #45305a;padding:14px 0;font-size:15px}
+.row:last-child{border-bottom:1px solid #45305a}
+
+/* footer */
+.foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24px;font-size:13px;color:#b3a3c4}
+.foot a,.foot span{min-height:44px;display:inline-flex;align-items:center}
+.foot a{overflow-wrap:anywhere}
+
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<main class="page">
+<section class="hero">
+<h1>Run ARTEX with confidence.</h1>
+</section>
+
+<section class="section" aria-labelledby="h-day">
+<h2 class="lbl" id="h-day">Quickstart</h2>
+<div class="step"><code>artex-sbx up</code><p>The web UI is available at http://127.0.0.1:8787, or on a higher port if 8787 is taken.</p></div>
+<div class="step"><code>artex-sbx down</code><p>When you need the memory back for a build or a call. ARTEX's data stays on the guest's disk.</p></div>
+<div class="step"><code>artex-sbx backup</code><p>Before you travel or change machines. One file holds everything.</p></div>
+<p class="aside">Nothing starts by itself at login or at boot. The guest stays off until you run up.</p>
+</section>
+
+<section class="section" aria-labelledby="h-work">
+<h2 class="lbl" id="h-work">What ARTEX can reach</h2>
+<ul>
+<li class="thing"><div><h3>Dev servers and databases on localhost</h3><p>What the guest sends at the host itself is dropped.</p></div><span class="light">BLOCKED</span></li>
+<li class="thing"><div><h3>The office or home network</h3><p>Private addresses are refused unless you allow-list one.</p></div><span class="light">BLOCKED</span></li>
+<li class="thing"><div><h3>Hosts behind your VPN</h3><p>Same rule: one is reachable only if you put it on the allow-list.</p></div><span class="light">BLOCKED</span></li>
+<li class="thing"><div><h3>Your files, repos and keys</h3><p>No folder of the host is mounted in the guest.</p></div><span class="light">NOT SHARED</span></li>
+<li class="thing"><div><h3>Isolated Docker</h3><p>ARTEX gets its own Docker inside the guest. Yours is untouched.</p></div><span class="light">SEPARATE</span></li>
+<li class="thing"><div><h3>The public internet</h3><p>Refused too, until you allow-list a host.</p></div><span class="light">BLOCKED</span></li>
+<li class="thing on"><div><h3>Your LiteLLM gateway</h3><p>ARTEX reaches its models through it: one host and one port, allow-listed by you.</p></div><span class="light">OPEN</span></li>
+<li class="thing on"><div><h3>The target you are testing</h3><p>On the allow-list, and in the task's scope. Both.</p></div><span class="light">OPEN</span></li>
+</ul>
+</section>
+
+<section class="section" aria-labelledby="h-motion">
+<h2 class="lbl" id="h-motion">Watch it work</h2>
+<div class="step"><a href="motion/up-linux.html">The first up, animated</a><p>What one command builds on a Linux host, in order, and what the kernel drops along the way. About a minute.</p></div>
+<div class="step"><a href="motion/allow-list-linux.html">The allow-list and a restart, animated</a><p>How one address opens for ARTEX's model while everything else stays shut. About a minute.</p></div>
+<div class="step"><a href="motion/target-linux.html">A target and a task, animated</a><p>One request to a site by name, through a task's scope and the firewall, to Cloudflare and fly.io. A little over a minute.</p></div>
+<p class="aside">The script is written and has not yet been run on a Linux host. There is no Mac version: <a href="https://github.com/atmos/artex-sbx/blob/main/docs/why-no-mac.md">here is why</a>.</p>
+</section>
+
+<section class="section" aria-labelledby="h-stops">
+<h2 class="lbl" id="h-stops">Where the separation stops</h2>
+<div>
+<p class="row">The guest can't change the allow-list. Changing what the kernel enforces takes sudo on the host.</p>
+<p class="row">The kernel checks an address and a port, never a name. A site behind a CDN opens its neighbours on the same address.</p>
+</div>
+</section>
+
+<footer class="foot">
+<a href="https://github.com/atmos/artex-sbx">github.com/atmos/artex-sbx</a>
+<span>ARTEX is BaaRai/ARTEX, v0.7.1, unmodified.</span>
+</footer>
+</main>
+</body>
+</html>

@@ -1,0 +1,2219 @@
+#!/usr/bin/env bash
+# artex-sandbox-ctl: ARTEX's stock Docker Compose stack in a Lima guest on this
+# Mac, with one way out: a gate on the Mac that lets through the allow-list only.
+#
+# One file, bash 3.2 (macOS). What decides where the guest can go runs on the Mac,
+# outside the guest:
+#   - Lima's host agent, the one process that carries the guest's network card, is
+#     started under a Seatbelt profile (sandbox-exec) that denies it every outbound
+#     connection and every name lookup. The card leads nowhere.
+#   - The gate, a small program on the Mac, listens on a unix socket. This script
+#     opens an ssh connection to the guest and hands the guest that socket (ssh -R).
+#     The gate connects only to allow-listed address:port pairs.
+# The pieces that run in the guest are the G_* texts below: each is sent whole to
+# bash there. The guest's side of the gate (a namespace, a redirect, a relay) is
+# plumbing, not the boundary: with it removed the guest reaches less, not more.
+set -euo pipefail
+
+CTL_VERSION="0.1.0"
+CTL="artex-sandbox-ctl"
+
+# ---- where things are ---------------------------------------------------------
+self="${BASH_SOURCE[0]}"
+while [ -L "$self" ]; do
+  link="$(readlink "$self")"
+  case "$link" in /*) self="$link" ;; *) self="$(dirname "$self")/$link" ;; esac
+done
+HOME_DIR="$(cd "$(dirname "$self")/.." && pwd)"
+# The state folder (allow-list, artex.env, backups, ...): ARTEX_SBX_STATE, else the
+# state/ of a git checkout that has one, else a folder of
+# its own in the user's state directory, so an install that is replaced on upgrade
+# or a clone that is cleaned or deleted takes none of it along. The checkout test
+# matters: for a copy in ~/.local/bin, "../state" is ~/.local/state itself.
+if [ -n "${ARTEX_SBX_STATE:-}" ]; then STATE="$ARTEX_SBX_STATE"
+elif [ -d "$HOME_DIR/state" ] && [ -e "$HOME_DIR/.git" ]; then STATE="$HOME_DIR/state"
+else STATE="${XDG_STATE_HOME:-$HOME/.local/state}/artex-sandbox-ctl"
+fi
+
+# The one ARTEX this runs: the tag, and the commit that tag has to be.
+ARTEX_REPO="${ARTEX_SBX_REPO:-https://github.com/BaaRai/ARTEX}"
+ARTEX_REF="v0.7.1"
+ARTEX_COMMIT="6479ed70f339057118e32b93df238850eed658b7"
+
+# Everything this makes carries this name: the Lima instance, and what it says of itself.
+NAME="artex-sandbox-mac"
+LIMA_DIR="${LIMA_HOME:-$HOME/.lima}"
+INST="$LIMA_DIR/$NAME"
+GUEST_USER="artex"
+MEMORY_MB="${ARTEX_SBX_MEMORY_MB:-24576}"
+CPUS="${ARTEX_SBX_CPUS:-6}"
+DISK_GB="${ARTEX_SBX_DISK_GB:-36}"
+SSH_PORT_WANTED="${ARTEX_SBX_SSH_PORT:-8722}"   # this Mac's loopback, to the guest's sshd
+BUILD_DNS="${ARTEX_SBX_BUILD_DNS:-1.1.1.1 9.9.9.9}"
+BUILD_MINUTES="${ARTEX_SBX_BUILD_MINUTES:-90}"
+# What the guest may send, as the gate counts it. 0 is no limit.
+UP_KBIT="${ARTEX_SBX_UP_KBIT:-1000}"            # in a second, all connections together
+UP_HOUR_MB="${ARTEX_SBX_UP_HOUR_MB:-200}"       # to one address:port in an hour, unless the entry has its own
+
+# Ubuntu 24.04 for arm64, pinned by release date and checksum.
+IMAGE_URL="https://cloud-images.ubuntu.com/releases/noble/release-20261017/ubuntu-24.04-server-cloudimg-arm64.img"
+IMAGE_SHA256="50e24e1fb79e89116e939d90aa7738f7af48c442fa1bc2510131e0b39c50348e"
+
+# Lima: the limactl on the PATH when there is one (Homebrew's, say). When there is
+# none, `up` and `setup` download this release from Lima's own GitHub releases, check
+# it against the checksum here and unpack it under the state folder. Nothing is
+# installed outside that folder.
+LIMA_VERSION="2.3.1"
+LIMA_URL="https://github.com/lima-vm/lima/releases/download/v$LIMA_VERSION/lima-$LIMA_VERSION-Darwin-arm64.tar.gz"
+LIMA_SHA256="79d2b6c357cfd1c4a93ead440d7f545c5b5e159d1c2090c4a2b418cfa4198bc1"
+
+# In the guest: a pair of virtual cards. The guest's default route goes into gate0;
+# the other end, gate1, is in a namespace where the relay to the Mac's gate listens.
+LIMA_NET="192.168.5"                            # Lima's own network: the card that leads nowhere
+GATE_NET="${ARTEX_SBX_SUBNET:-192.168.161}"     # .1 is the guest (gate0), .2 the relay (gate1)
+GATE_NS="artex-gate"
+GATE_PORT=15001
+GUEST_GATE_SOCK="/home/$GUEST_USER/.artex-gate/gate.sock"
+
+BIND="${ARTEX_SBX_BIND:-127.0.0.1}"             # where the tunnel listens here
+WEB_PORT=8787                                   # ARTEX's web UI
+PROXY_PORT=8788                                 # ARTEX's recording proxy
+APP="/home/$GUEST_USER/artex"                   # the checkout, in the guest
+
+ALLOW_LIST="$STATE/allow-list"
+ENV_FILE="$STATE/artex.env"
+RESOLVED="$STATE/.resolved"
+TUNNEL="$STATE/tunnel.sock"
+BACKUPS="$STATE/backups"
+CACHE="$STATE/cache"
+IMAGE_FILE="$CACHE/${IMAGE_URL##*/}"
+LIMA_YAML="$STATE/lima.yaml"
+LIMA_LOG="$STATE/lima.log"
+LIMA_OWN="$STATE/lima/$LIMA_VERSION"            # the Lima this downloaded, when it had to
+PROFILE="$STATE/sandbox.sb"                     # the Seatbelt profile the host agent runs under
+STARTED="$STATE/ha.started"                     # the host agent this started: "pid profile-checksum"
+SSH_PORT_FILE="$STATE/ssh.port"
+GATE_PY="$STATE/gate.py"
+GATE_SOCK="$STATE/gate.sock"
+GATE_PID="$STATE/gate.pid"
+POLICY="$STATE/gate.policy"                     # what the gate lets through, written by this script
+GATE_LOG="$STATE/gate.log"                      # every connection the gate was asked for
+GATE_STATUS="$STATE/gate.status"                # the policy as the gate has it loaded, with counts
+GATE_ERR="$STATE/gate.err"
+
+# ---- small things -------------------------------------------------------------
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+  B=$'\033[1m'; R=$'\033[31m'; G=$'\033[32m'; Y=$'\033[33m'; N=$'\033[0m'
+else
+  B=""; R=""; G=""; Y=""; N=""
+fi
+step() { printf '%s==>%s %s\n' "$B" "$N" "$*"; }
+info() { printf '    %s\n' "$*"; }
+warn() { printf '%swarning:%s %s\n' "$Y" "$N" "$*" >&2; }
+die()  { printf '%serror:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+now()  { date -u +%Y%m%dT%H%M%SZ; }
+value() { awk -F= -v k="$1" '$1 == k && !found { sub(/^[^=]*=/, ""); print; found = 1 }'; }
+
+# A Lima this downloaded earlier is used only when the PATH has none.
+if ! have limactl && [ -x "$LIMA_OWN/bin/limactl" ]; then PATH="$LIMA_OWN/bin:$PATH"; fi
+fetch_lima() {
+  local file="$CACHE/${LIMA_URL##*/}"
+  step "Lima is not installed: downloading Lima $LIMA_VERSION to $LIMA_OWN"
+  mkdir -p "$CACHE" "$STATE/lima"
+  curl -fL --proto '=https' --retry 5 --retry-delay 3 -o "$file.part" "$LIMA_URL" \
+    || die "could not download Lima from $LIMA_URL. Or install it yourself: brew install lima"
+  echo "$LIMA_SHA256  $file.part" | shasum -a 256 -c - >/dev/null 2>&1 \
+    || { rm -f "$file.part"; die "the Lima download does not have the pinned checksum: nothing was unpacked"; }
+  rm -rf "$LIMA_OWN.part"; mkdir "$LIMA_OWN.part"
+  tar -C "$LIMA_OWN.part" -xzf "$file.part" || die "could not unpack $file.part"
+  rm -rf "$LIMA_OWN"; mv "$LIMA_OWN.part" "$LIMA_OWN"; rm -f "$file.part"
+  PATH="$LIMA_OWN/bin:$PATH"
+  limactl --version >/dev/null 2>&1 || die "the downloaded Lima does not run: $LIMA_OWN/bin/limactl"
+}
+
+# Apple's python3 when it is there: the same one whoever runs this.
+PY=/usr/bin/python3
+[ -x "$PY" ] || PY="$(command -v python3 || true)"
+
+init_state() {
+  mkdir -p "$STATE" "$BACKUPS" "$CACHE"
+  chmod 700 "$STATE" "$BACKUPS"
+  [ -f "$ALLOW_LIST" ] || : > "$ALLOW_LIST"
+  [ -f "$RESOLVED" ] || : > "$RESOLVED"
+  if [ ! -f "$ENV_FILE" ]; then
+    cat > "$ENV_FILE" <<EOF
+# Environment for ARTEX. $CTL copies this into the guest's .env at \`up\`
+# and \`restart\`, and saves the model below as the LLM profile \`artex.env\`, which the
+# web UI lists under System, LLM. Or leave the model out and set it there.
+#
+# Whatever ARTEX talks to must also be on the allow-list:
+#   $CTL network-allow-list add http://192.168.1.20:4000 llm-gateway
+#
+# The model: take the # off and set your own. This example is an OpenAI-compatible
+# server on the local network.
+# ARTEX_LLM_PROVIDER=openai
+# ARTEX_LLM_BASE_URL=http://192.168.1.20:4000/v1
+# ARTEX_LLM_MODEL=my-model
+# A model server on a private address: named here too, or the UI's model list and
+# connection test refuse it.
+# ARTEX_LLM_PRIVATE_ENDPOINTS=192.168.1.20:4000
+# The gateway's key for ARTEX. Give it one that is good for that model and nothing else.
+# OPENAI_API_KEY=
+# ANTHROPIC_API_KEY=
+#
+# Set by $CTL, whatever is written here: POSTGRES_*, ARTEX_PG_*,
+# ARTEX_RUNNER_*, ARTEX_SANDBOX, ARTEX_ALLOW_UNISOLATED, ARTEX_HOST_*, ARTEX_BIND_ADDR,
+# ARTEX_VERSION, ARTEX_REVISION, and the worker, proxy and network names.
+EOF
+    chmod 600 "$ENV_FILE"
+  fi
+}
+
+need_tools() {
+  [ "$(uname -s)" = Darwin ] || die "this tool runs on macOS only"
+  [ "$(uname -m)" = arm64 ] || die "this Mac is $(uname -m): the pinned guest image is for Apple silicon"
+  [ -x /usr/bin/sandbox-exec ] || die "/usr/bin/sandbox-exec is missing: without it nothing confines Lima's host agent, and this does not start the guest"
+  [ -n "$PY" ] && [ -x "$PY" ] || die "python3 is not installed (the gate is written in it): xcode-select --install"
+  have ssh || die "ssh is not installed"
+  have limactl || fetch_lima
+  local v; v="$(limactl --version 2>/dev/null | awk '{ print $NF }')"
+  case "$v" in
+    0.*|1.*|2.0.*|2.1.*|2.2.*) die "Lima $v is too old: 2.3 or later is needed (networkOpts.hostLoopback). brew upgrade lima" ;;
+  esac
+}
+
+# ---- the gate: what runs on the Mac and decides -----------------------------------
+# The Seatbelt profile for `limactl start` and so for the host agent it leaves behind
+# and every helper that starts. The guest's network card is a file handle in the host
+# agent: what the guest sends, the host agent would have to connect out for. It may
+# connect to one place: this Mac's loopback at the port Lima forwards to the guest's
+# own sshd (Lima's own ssh needs that). No other address, no UDP, and no name lookups
+# (the resolver is reached over a unix socket and a mach service, so both are named).
+profile_text() {
+  cat <<EOF
+(version 1)
+(allow default)
+(deny network-outbound)
+(allow network-outbound (remote unix-socket))
+(deny network-outbound (literal "/private/var/run/mDNSResponder"))
+(allow network-outbound (remote ip "localhost:$SSH_PORT"))
+(deny mach-lookup
+  (global-name "com.apple.dnssd.service")
+  (global-name "com.apple.mDNSResponder")
+  (global-name "com.apple.SystemConfiguration.DNSConfiguration"))
+EOF
+}
+SSH_PORT=""
+load_ssh_port() {
+  [ -f "$SSH_PORT_FILE" ] && SSH_PORT="$(cat "$SSH_PORT_FILE")"
+  case "$SSH_PORT" in ""|*[!0-9]*) return 1 ;; esac
+}
+write_profile() {
+  load_ssh_port || die "no $SSH_PORT_FILE: run $CTL setup"
+  profile_text > "$PROFILE.tmp" && mv "$PROFILE.tmp" "$PROFILE"
+}
+sbx() { /usr/bin/sandbox-exec -f "$PROFILE" "$@"; }
+sum_of() { shasum -a 256 "$1" | awk '{ print $1 }'; }
+
+# The host agent, and whether the kernel has it confined: asked of the kernel, not of
+# the guest. 0 when its outbound network is denied and it is the one this started
+# under the profile as it is now.
+ha_pid() { cat "$INST/ha.pid" 2>/dev/null || true; }
+ha_confined() {
+  local pid; pid="$(ha_pid)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
+  "$PY" -c 'import ctypes, sys
+lib = ctypes.CDLL(None)
+pid = int(sys.argv[1])
+sys.exit(0 if lib.sandbox_check(pid, None, 0) == 1 and lib.sandbox_check(pid, b"network-outbound", 0) == 1 else 1)' "$pid" 2>/dev/null || return 1
+  [ -f "$STARTED" ] && [ -f "$PROFILE" ] && [ "$(cat "$STARTED")" = "$pid $(sum_of "$PROFILE")" ]
+}
+
+# The gate itself. It is asked for one connection at a time ("CONNECT a.b.c.d:port")
+# on a unix socket and makes it, or refuses, by the policy file.
+gate_text() {
+  cat <<'PYEOF'
+#!/usr/bin/python3
+# The gate of artex-sandbox-ctl. Written out by that script: edit it there.
+#
+# Listens on a unix socket. Each connection starts with a line, "CONNECT ip:port",
+# and is answered "OK" and joined to that address, or "NO <why>" and closed.
+# "POLICY" is answered with what is allowed now; "TRIED ip:port n" is written to the log.
+# What is allowed is in the policy file, read again whenever it changes:
+#   mode closed | build        build: also DNS at the `dns` servers and the public web
+#   until <epoch>              when a build window shuts by itself
+#   dns <ip> ...
+#   allow <ip> <port> <shown>  an allow-list entry
+#   rate <bytes>               what the guest may send in a second, all connections together
+#   budget <bytes>             what it may send to one address:port in an hour
+#   budget-of <ip> <port> <bytes>   that address:port's own budget
+# A connection that is no longer allowed is cut within a second of the change.
+#
+# Only what the guest sends is held to the rate and the budgets, and counted: what comes
+# back is not. A rate or a budget of 0, or none in the file, is no limit. An address:port
+# that would pass its budget has its connections cut, and is refused until enough of
+# the last hour's bytes are more than an hour old.
+import collections, ipaddress, os, signal, socket, sys, threading, time
+
+SOCK, POLICY, LOG, STATUS = sys.argv[1:5]
+NEVER = [ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+    "172.16.0.0/12", "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/3")]
+lock = threading.Lock()
+
+
+def blank():
+    return {"mode": "closed", "until": 0, "dns": [], "allow": {}, "rate": 0, "budget": 0, "own": {}}
+
+
+policy = dict(blank(), stamp=None, window=False)
+conns = {}      # number -> (ip, port, sockets)
+counts = {}     # (verdict, "ip:port") -> times
+sent = {}       # "ip:port" -> bytes the guest sent there since the gate started
+hour = {}       # "ip:port" -> [bytes sent there in the last hour, deque of [minute, bytes]]
+over = set()    # "ip:port" cut for passing its budget, and not let through again since
+bucket = [0.0, time.monotonic()]    # bytes that may go now, and when that was reckoned
+CHUNK = 16384   # the most that is read from the guest at once, and so counted at once
+serial = [0]
+dirty = [True]
+
+
+def log(verdict, where, why):
+    line = "%s %s %s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), verdict, where, why)
+    with lock:
+        counts[(verdict, where)] = counts.get((verdict, where), 0) + 1
+        dirty[0] = True
+        try:
+            if os.path.exists(LOG) and os.path.getsize(LOG) > 8 * 1024 * 1024:
+                os.replace(LOG, LOG + ".1")
+            with open(LOG, "a") as f:
+                f.write(line)
+        except OSError:
+            pass
+
+
+def load():
+    # Anything unreadable is the closed policy with nothing on it.
+    new = blank()
+    try:
+        stamp = os.stat(POLICY).st_mtime_ns
+        with open(POLICY) as f:
+            for line in f:
+                p = line.split()
+                if not p:
+                    continue
+                if p[0] == "mode" and len(p) == 2 and p[1] in ("closed", "build"):
+                    new["mode"] = p[1]
+                elif p[0] == "until" and len(p) == 2:
+                    new["until"] = int(p[1])
+                elif p[0] == "dns":
+                    new["dns"] = [str(ipaddress.IPv4Address(a)) for a in p[1:]]
+                elif p[0] == "allow" and len(p) >= 3:
+                    key = (str(ipaddress.IPv4Address(p[1])), int(p[2]))
+                    new["allow"][key] = " ".join(p[3:]) or "%s:%s" % key
+                elif p[0] in ("rate", "budget") and len(p) == 2:
+                    new[p[0]] = max(0, int(p[1]))
+                elif p[0] == "budget-of" and len(p) == 4:
+                    new["own"][(str(ipaddress.IPv4Address(p[1])), int(p[2]))] = max(0, int(p[3]))
+    except (OSError, ValueError):
+        stamp = None
+        new = blank()
+    new["stamp"] = stamp
+    new["window"] = new["mode"] == "build" and time.time() < new["until"]
+    return new
+
+
+def judge(ip, port):
+    # (allowed, why). Called with the lock held.
+    if (ip, port) in policy["allow"]:
+        return True, "allow-list"
+    if policy["mode"] == "build" and time.time() < policy["until"]:
+        if port == 53 and ip in policy["dns"]:
+            return True, "build-dns"
+        if port in (80, 443) and not any(ipaddress.IPv4Address(ip) in n for n in NEVER):
+            return True, "build-web"
+    return False, "not-on-the-allow-list"
+
+
+def size(n):
+    for unit in ("B", "KB", "MB"):
+        if n < 1000:
+            return ("%d %s" if unit == "B" else "%.1f %s") % (n, unit)
+        n /= 1000.0
+    return "%.1f GB" % n
+
+
+def budget_of(ip, port):
+    # Called with the lock held, as are the three below.
+    return policy["own"].get((ip, port), policy["budget"])
+
+
+def used(where):
+    # What the guest sent there in the last hour.
+    h = hour.get(where)
+    if h is None:
+        return 0
+    oldest = int(time.time() // 60) - 59
+    while h[1] and not oldest <= h[1][0][0] <= oldest + 59:
+        h[0] -= h[1].popleft()[1]
+    if not h[1]:
+        del hour[where]
+        return 0
+    return h[0]
+
+
+def full(ip, port):
+    # No room left for one more read of what the guest sends.
+    cap = budget_of(ip, port)
+    return bool(cap) and used("%s:%d" % (ip, port)) + CHUNK > cap
+
+
+def spend(ip, port, n):
+    # Counts n bytes on their way there. False, and nothing counted, when they would
+    # pass its budget.
+    where = "%s:%d" % (ip, port)
+    cap = budget_of(ip, port)
+    if cap and used(where) + n > cap:
+        return False
+    minute = int(time.time() // 60)
+    h = hour.setdefault(where, [0, collections.deque()])
+    if h[1] and h[1][-1][0] == minute:
+        h[1][-1][1] += n
+    else:
+        h[1].append([minute, n])
+    h[0] += n
+    sent[where] = sent.get(where, 0) + n
+    dirty[0] = True
+    return True
+
+
+def throttle(n):
+    # Returns when n more bytes may leave. Every connection draws on the one bucket, and
+    # each takes its turn before it sends, so that more connections are not more speed.
+    with lock:
+        rate = policy["rate"]
+        if not rate:
+            return
+        now = time.monotonic()
+        bucket[0] = min(2.0 * rate, bucket[0] + (now - bucket[1]) * rate) - n
+        bucket[1] = now
+        wait = -bucket[0] / rate
+    while wait > 0:
+        time.sleep(min(wait, 1))
+        wait -= 1
+        with lock:
+            if policy["rate"] != rate:      # the limit changed: the old turn is void
+                return
+
+
+def cut_over(ip, port):
+    where = "%s:%d" % (ip, port)
+    with lock:
+        first = where not in over
+        over.add(where)
+        cut = [socks for i, p, socks in conns.values() if (i, p) == (ip, port)]
+        cap = budget_of(ip, port)
+    if first:
+        log("cut", where, "over-its-budget-of-%s-an-hour" % size(cap).replace(" ", ""))
+    for socks in cut:
+        for s in socks:
+            shut(s)
+
+
+def shut(s):
+    try:
+        s.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    try:
+        s.close()
+    except OSError:
+        pass
+
+
+def pump(a, b, to=None):
+    # to: (ip, port) on the way out of the guest. That way is counted, and held to the
+    # rate and to the budget of where it goes. The way back is not.
+    try:
+        while True:
+            data = a.recv(CHUNK if to else 65536)
+            if not data:
+                break
+            if to:
+                with lock:
+                    room = spend(to[0], to[1], len(data))
+                if not room:
+                    cut_over(*to)
+                    break
+                throttle(len(data))
+            b.sendall(data)
+    except OSError:
+        pass
+    try:
+        b.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+
+
+def serve(c):
+    up = None
+    number = None
+    try:
+        c.settimeout(10)
+        line = b""
+        while not line.endswith(b"\n"):
+            ch = c.recv(1)
+            if not ch or len(line) > 200:
+                return
+            line += ch
+        parts = line.decode("ascii", "replace").split()
+        if parts == ["POLICY"]:
+            # For the guest's relay: what would be let through now, so that it can drop
+            # the rest without answering. A copy for the guest's convenience: every
+            # connection is still judged here.
+            with lock:
+                window = policy["mode"] == "build" and time.time() < policy["until"]
+                out = ["mode %s" % ("build" if window else "closed")]
+                out += ["allow %s %d" % key for key in sorted(policy["allow"])]
+            c.sendall(("\n".join(out) + "\nend\n").encode())
+            return
+        if len(parts) == 3 and parts[0] == "TRIED":
+            # The relay's word on what the guest sent that it dropped. Only a record.
+            host, _, p = parts[1].rpartition(":")
+            try:
+                where = "%s:%d" % (ipaddress.IPv4Address(host), int(p))
+                times = max(1, min(int(parts[2]), 1000000))
+            except ValueError:
+                return
+            log("deny", where, "dropped-in-the-guest-x%d" % times)
+            c.sendall(b"OK\n")
+            return
+        if len(parts) != 2 or parts[0] != "CONNECT":
+            c.sendall(b"NO what\n")
+            return
+        target = parts[1]
+        with lock:
+            if target == "dns:53":
+                # The guest's relay asks for "the build's DNS server": it does not know which.
+                if policy["mode"] == "build" and time.time() < policy["until"] and policy["dns"]:
+                    ip, port = policy["dns"][0], 53
+                else:
+                    ip, port = None, 53
+            else:
+                host, _, p = target.rpartition(":")
+                try:
+                    ip, port = str(ipaddress.IPv4Address(host)), int(p)
+                    if not 1 <= port <= 65535:
+                        raise ValueError(p)
+                except ValueError:
+                    ip, port = None, 0
+            ok, why = judge(ip, port) if ip else (False, "not-an-address" if target != "dns:53" else "no-build-window")
+            if ok and full(ip, port):
+                ok, why = False, "over-its-budget"
+        if not ok:
+            log("deny", target, why)
+            c.sendall(b"NO " + why.encode() + b"\n")
+            return
+        where = "%s:%d" % (ip, port)
+        try:
+            up = socket.create_connection((ip, port), timeout=5)
+        except OSError as e:
+            log("fail", where, ("%s:%s" % (why, e.strerror or e.__class__.__name__)).replace(" ", "-"))
+            c.sendall(b"NO unreachable\n")
+            return
+        up.settimeout(None)
+        c.settimeout(None)
+        for s in (up, c):
+            try:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            except OSError:
+                pass
+        with lock:
+            serial[0] += 1
+            number = serial[0]
+            conns[number] = (ip, port, (c, up))
+            still, _ = judge(ip, port)
+            over.discard(where)
+        if not still:
+            return
+        log("allow", where, why)
+        c.sendall(b"OK\n")
+        t = threading.Thread(target=pump, args=(c, up, (ip, port)), daemon=True)
+        t.start()
+        pump(up, c)
+        t.join()
+    except OSError:
+        pass
+    finally:
+        if number is not None:
+            with lock:
+                conns.pop(number, None)
+                dirty[0] = True
+        shut(c)
+        if up is not None:
+            shut(up)
+
+
+def write_status():
+    with lock:
+        if not dirty[0]:
+            return
+        dirty[0] = False
+        window = policy["mode"] == "build" and time.time() < policy["until"]
+        out = ["gate pid %d, policy %s" % (os.getpid(), POLICY)]
+        if window:
+            out.append("mode: BUILD WINDOW OPEN until %s: also DNS at %s and TCP 80, 443 to public addresses"
+                       % (time.strftime("%H:%M:%S", time.localtime(policy["until"])), " ".join(policy["dns"])))
+        else:
+            out.append("mode: closed: the allow-list and nothing else")
+        if policy["rate"]:
+            out.append("sending: at most %d kbit/s, all connections together" % (policy["rate"] // 125))
+        else:
+            out.append("sending: no rate limit")
+        out.append("")
+        out.append("%10s %6s %10s %10s %10s  %-22s %s"
+                   % ("connected", "live", "sent", "this hour", "an hour", "address:port", "entry"))
+        live = {}
+        for ip, port, _ in conns.values():
+            live["%s:%d" % (ip, port)] = live.get("%s:%d" % (ip, port), 0) + 1
+        listed = set()
+        for (ip, port), shown in sorted(policy["allow"].items()):
+            w = "%s:%d" % (ip, port)
+            listed.add(w)
+            cap = budget_of(ip, port)
+            out.append("%10d %6d %10s %10s %10s  %-22s %s%s"
+                       % (counts.get(("allow", w), 0), live.get(w, 0), size(sent.get(w, 0)), size(used(w)),
+                          size(cap) if cap else "no limit", w, shown,
+                          "   OVER ITS BUDGET: refused" if full(ip, port) else ""))
+        if not policy["allow"]:
+            out.append("  (the allow-list is empty)")
+        other = [w for w in sent if w not in listed]
+        if other:
+            out.append("%10s %6s %10s %10s %10s  %s"
+                       % ("", "", size(sum(sent[w] for w in other)), size(sum(used(w) for w in other)),
+                          size(policy["budget"]) + " each" if policy["budget"] else "no limit",
+                          "%d other addresses (a build window, or entries since removed)" % len(other)))
+        refused = sum(n for (v, _), n in counts.items() if v == "deny")
+        out.append("")
+        out.append("refused since the gate started: %d (see logs --denied)" % refused)
+    try:
+        with open(STATUS + ".tmp", "w") as f:
+            f.write("\n".join(out) + "\n")
+        os.replace(STATUS + ".tmp", STATUS)
+    except OSError:
+        pass
+
+
+def watch():
+    global policy
+    while True:
+        time.sleep(1)
+        try:
+            try:
+                stamp = os.stat(POLICY).st_mtime_ns
+            except OSError:
+                stamp = None
+            with lock:
+                changed = stamp != policy["stamp"]
+                window = policy["mode"] == "build" and time.time() < policy["until"]
+                expired = policy["window"] and not window
+            if changed or expired:
+                new = load()
+                cut = []
+                with lock:
+                    if new["rate"] != policy["rate"]:
+                        bucket[:] = [0.0, time.monotonic()]
+                    policy = new
+                    dirty[0] = True
+                    for number, (ip, port, socks) in list(conns.items()):
+                        if not judge(ip, port)[0]:
+                            cut.append((ip, port, socks))
+                for ip, port, socks in cut:
+                    log("cut", "%s:%d" % (ip, port), "no-longer-allowed")
+                    for s in socks:
+                        shut(s)
+            with lock:
+                if hour:                    # what an hour holds changes by itself
+                    dirty[0] = True
+            write_status()
+        except Exception:
+            pass
+
+
+def main():
+    global policy
+    policy = load()
+    try:
+        os.unlink(SOCK)
+    except OSError:
+        pass
+    os.umask(0o077)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(SOCK)
+    server.listen(256)
+
+    def leave(*_):
+        try:
+            os.unlink(SOCK)
+        except OSError:
+            pass
+        os._exit(0)
+    signal.signal(signal.SIGTERM, leave)
+    signal.signal(signal.SIGINT, leave)
+    threading.Thread(target=watch, daemon=True).start()
+    write_status()
+    while True:
+        try:
+            c, _ = server.accept()
+        except OSError:
+            continue
+        threading.Thread(target=serve, args=(c,), daemon=True).start()
+
+
+main()
+PYEOF
+}
+
+gate_pid() {
+  local pid; pid="$(cat "$GATE_PID" 2>/dev/null || true)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
+  # The same pid may be another program by now.
+  ps -p "$pid" -o command= 2>/dev/null | grep -qF "$GATE_PY" || return 1
+  echo "$pid"
+}
+gate_alive() { gate_pid >/dev/null && [ -S "$GATE_SOCK" ]; }
+gate_is_this() { gate_text | cmp -s - "$GATE_PY"; }
+start_gate() {
+  if gate_alive; then
+    gate_is_this || warn "the gate that is running is not the one this version writes: $CTL gate restart (it cuts what is open)"
+    return 0
+  fi
+  [ "${#GATE_SOCK}" -le 100 ] || die "$GATE_SOCK is too long a path for a unix socket: set ARTEX_SBX_STATE to a shorter folder"
+  [ -f "$POLICY" ] || write_policy closed
+  gate_text > "$GATE_PY.tmp" && mv "$GATE_PY.tmp" "$GATE_PY"
+  rm -f "$GATE_SOCK" "$GATE_PID"
+  ( umask 077; nohup "$PY" "$GATE_PY" "$GATE_SOCK" "$POLICY" "$GATE_LOG" "$GATE_STATUS" >> "$GATE_ERR" 2>&1 </dev/null &
+    echo $! > "$GATE_PID" )
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    [ -S "$GATE_SOCK" ] && gate_pid >/dev/null && return 0
+    sleep 0.5
+  done
+  die "the gate did not start (see $GATE_ERR)"
+}
+stop_gate() {
+  local pid
+  if pid="$(gate_pid)"; then kill "$pid" 2>/dev/null || true; fi
+  rm -f "$GATE_PID" "$GATE_SOCK"
+}
+
+# ---- ssh to the guest -------------------------------------------------------------
+# Lima writes the ssh settings for the guest: this Mac's loopback at SSH_PORT, the
+# guest's user, and Lima's own key.
+quoted() { local out="" a; for a in "$@"; do out="$out $(printf '%q' "$a")"; done; printf '%s' "$out"; }
+GOPTS=(-F "$INST/ssh.config" -o BatchMode=yes -o ConnectTimeout=15 -o LogLevel=ERROR)
+gssh()   { ssh "${GOPTS[@]}" "lima-$NAME" "$@"; }
+gssh_t() { ssh "${GOPTS[@]}" -t "lima-$NAME" "$@"; }
+remote() {
+  local script="$1"; shift
+  printf 'bash -c %q --%s' "$script" "$(quoted "$@")"
+}
+# guest_run <script> [args...]: the script, in the guest. It travels as an argument,
+# so stdin stays free.
+guest_run() {
+  local script="$1"; shift
+  gssh "$(remote "$G_COMMON$script" "$@")"
+}
+
+# ---- what runs in the guest -------------------------------------------------------
+G_COMMON='set -u
+APP="$HOME/artex"
+d() { sudo -n docker "$@" </dev/null; }
+din() { sudo -n docker "$@"; }   # reads what it is handed on stdin
+fail() { echo "failed: $*" >&2; exit 1; }
+# What the runner started, which compose does not stop.
+clear_sandbox() {
+  local ids nets
+  ids="$(d ps -aq --filter label=artex.managed_by=artex-runner)" || return 1
+  [ -z "$ids" ] || d rm -f $ids >/dev/null || return 1
+  nets="$(d network ls -q --filter label=artex.managed_by=artex-runner)" || return 1
+  [ -z "$nets" ] || d network rm $nets >/dev/null 2>&1 || true
+}
+'
+
+# The guest side of the gate, and the resolver and Docker settings. Needs no network.
+# Arguments: the relay, the script that makes its namespace, the unit, the resolver
+# settings, Docker daemon settings, the address the resolver also listens on.
+G_PLUMB='relay="$1"; net="$2"; unit="$3"; resolver="$4"; daemon="$5"; address="$6"; changed=no
+put() { # put <path> <mode> <text>: true when the file changed
+  local new; new="$(mktemp)" || fail "mktemp"
+  printf "%s\n" "$3" > "$new"
+  if sudo -n cmp -s "$new" "$1"; then rm -f "$new"; return 1; fi
+  sudo -n install -D -m "$2" "$new" "$1" || fail "could not write $1"
+  rm -f "$new"
+}
+command -v python3 >/dev/null 2>&1 || fail "the guest image has no python3"
+command -v nft >/dev/null 2>&1 || fail "the guest image has no nft"
+mkdir -p -m 700 "$HOME/.artex-gate" || fail "could not make ~/.artex-gate"
+put /usr/local/sbin/artex-gate 0755 "$relay" && changed=yes
+put /usr/local/sbin/artex-gate-net 0755 "$net" && changed=yes
+put /etc/systemd/system/artex-gate.service 0644 "$unit" && changed=yes
+if put /etc/systemd/resolved.conf.d/artex-sandbox.conf 0644 "$resolver"; then sudo -n systemctl restart systemd-resolved; fi
+if put /etc/docker/daemon.json 0644 "$daemon"; then
+  if systemctl is-active -q docker 2>/dev/null; then sudo -n systemctl restart docker || fail "could not restart Docker"; fi
+fi
+if [ "$changed" = yes ]; then
+  sudo -n systemctl daemon-reload
+  sudo -n systemctl enable -q artex-gate.service || fail "could not enable artex-gate.service"
+  sudo -n systemctl restart artex-gate.service || fail "could not start artex-gate.service"
+elif ! systemctl is-active -q artex-gate.service; then
+  sudo -n systemctl restart artex-gate.service || fail "could not start artex-gate.service (journalctl -u artex-gate)"
+fi
+waited=0
+until ip -4 -o addr show gate0 2>/dev/null | grep -q "$address/"; do
+  [ "$waited" -ge 20 ] && fail "gate0 did not come up (journalctl -u artex-gate)"
+  sleep 1; waited=$((waited + 1))
+done
+ss -lnu 2>/dev/null | grep -q "$address:53 " || sudo -n systemctl restart systemd-resolved
+echo "done=yes"
+'
+
+# The guest asks the relay for names while a build window is open, and nobody otherwise.
+# Kept as a file, not as a runtime setting: a package upgrade restarts the resolver.
+# Argument: the relay address.
+G_DNS_OPEN='conf=/etc/systemd/resolved.conf.d/zz-artex-sandbox-build.conf
+printf "[Resolve]\nDNS=%s\nDomains=~.\n" "$1" | sudo -n tee "$conf" >/dev/null || fail "could not set the build DNS server"
+sudo -n systemctl restart systemd-resolved || fail "could not restart the resolver"
+for try in 1 2 3 4 5; do getent hosts archive.ubuntu.com >/dev/null && exit 0; sleep 3; done
+fail "the guest cannot resolve archive.ubuntu.com with the window open: nothing it sends gets through the gate"
+'
+G_DNS_CLOSE='conf=/etc/systemd/resolved.conf.d/zz-artex-sandbox-build.conf
+if sudo -n test -e "$conf"; then sudo -n rm -f "$conf"; sudo -n systemctl restart systemd-resolved; fi
+true
+'
+
+# Packages up to date, Docker from the Ubuntu archive (not get.docker.com).
+G_PROVISION='set -e
+apt() { sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -q -o DPkg::Lock::Timeout=300 "$@" </dev/null; }
+apt update
+apt -y upgrade
+apt -y install ca-certificates git curl openssl docker.io docker-buildx docker-compose-v2
+sudo -n usermod -aG docker "$USER"
+sudo -n systemctl enable --now docker
+sudo -n systemctl restart systemd-resolved
+d info >/dev/null || fail "Docker in the guest does not answer"
+echo "done=yes"
+'
+
+# The checkout at the pin. Arguments: repository, tag, commit.
+G_CHECKOUT='repo="$1"; ref="$2"; commit="$3"
+if [ ! -d "$APP/.git" ]; then
+  git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$ref" "$repo" "$APP" || fail "could not clone $repo at $ref"
+fi
+head="$(git -C "$APP" rev-parse HEAD)"
+if [ "$head" != "$commit" ]; then
+  git -C "$APP" fetch --quiet --depth 1 origin "refs/tags/$ref:refs/tags/$ref" || fail "could not fetch $ref"
+  git -C "$APP" -c advice.detachedHead=false checkout --quiet "$ref" || fail "could not check out $ref"
+  head="$(git -C "$APP" rev-parse HEAD)"
+fi
+[ "$head" = "$commit" ] || fail "$ref is $head, not the pinned commit $commit. A tag that moved is not the release that was read."
+[ -z "$(git -C "$APP" status --porcelain --untracked-files=no)" ] || echo "    note: the checkout has local changes; the images are built from them"
+echo "done=yes"
+'
+
+# Writes the .env ARTEX reads: the two secrets (made once, kept in the guest), what this
+# tool fixes, then the lines of state/artex.env it does not own. Arguments: tag, commit.
+# Prints env=changed when ARTEX has to read it again.
+G_ENV='ref="$1"; commit="$2"; user="$HOME/.artex-env.user"; secrets="$HOME/.artex-secrets"
+[ -d "$APP" ] || fail "there is no checkout yet"
+if [ ! -f "$secrets" ]; then
+  ( umask 077; printf "POSTGRES_PASSWORD=%s\nARTEX_RUNNER_TOKEN=%s\n" "$(openssl rand -hex 24)" "$(openssl rand -hex 32)" > "$secrets" ) || fail "could not make the secrets"
+fi
+owned="^[[:space:]]*(POSTGRES_|ARTEX_PG_|ARTEX_RUNNER_|ARTEX_SANDBOX|ARTEX_ALLOW_UNISOLATED|ARTEX_HOST_|ARTEX_BIND_ADDR|ARTEX_VERSION|ARTEX_REVISION|ARTEX_WORKER_IMAGE|ARTEX_EGRESS_|ARTEX_TASK_NET_|ARTEX_WORKSPACE_ROOT|ARTEX_AUDIT_ROOT)[A-Z_]*="
+( umask 077
+  {
+    echo "# Written by artex-sandbox-ctl at every up and restart. Edit state/artex.env where you run it."
+    cat "$secrets"
+    echo "ARTEX_VERSION=$ref"
+    echo "ARTEX_REVISION=$commit"
+    echo "ARTEX_SANDBOX=required"
+    echo "ARTEX_BIND_ADDR=127.0.0.1"
+    echo "ARTEX_HOST_WORKSPACE_ROOT=$APP/data/tasks"
+    echo "ARTEX_HOST_AUDIT_ROOT=$APP/data/egress-audit"
+    [ -f "$user" ] && grep -Ev "$owned" "$user" | grep -E "^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=" || true
+  } > "$APP/.env.new" ) || fail "could not write .env"
+rm -f "$user"
+if [ -f "$APP/.env" ] && cmp -s "$APP/.env" "$APP/.env.new"; then rm -f "$APP/.env.new"; echo "env=same"
+else mv "$APP/.env.new" "$APP/.env"; echo "env=changed"; fi
+'
+
+# Builds the four images from the checkout and fetches PostgreSQL. Argument: commit.
+G_BUILD='set -e
+cd "$APP"
+d compose pull -q postgres
+# Three of the Dockerfiles default TARGETARCH to amd64, and a default wins over what
+# the builder knows: without this an arm64 image gets amd64 programs in it.
+arch="$(dpkg --print-architecture)"
+d compose build --build-arg TARGETOS=linux --build-arg "TARGETARCH=$arch" artex artex-runner
+d compose --profile build-only build --build-arg TARGETOS=linux --build-arg "TARGETARCH=$arch" artex-worker artex-egress-proxy
+# The build cache is as large as the images again; hand the space back to the Mac.
+d builder prune -af >/dev/null 2>&1 || true
+sudo -n fstrim -a >/dev/null 2>&1 || true
+echo "$1" > "$HOME/.artex-built"
+echo "done=yes"
+'
+
+# The names on the allow-list, pinned in /etc/hosts to the addresses the Mac resolved
+# them to. A container asks the DNS of Docker, which asks the resolver of the guest, which
+# reads this file: so ARTEX, its workers and their proxies find a listed name, and no
+# lookup leaves the guest. Any other name fails. Arguments: "address name" for each pin.
+G_PINS='mark="# artex-sandbox-ctl: on the allow-list"
+new="$(mktemp)" || fail "mktemp"
+grep -vF "$mark" /etc/hosts > "$new"; [ "$?" -le 1 ] || fail "could not read /etc/hosts"
+for pin in "$@"; do printf "%s %s\n" "$pin" "$mark" >> "$new"; done
+if ! cmp -s "$new" /etc/hosts; then
+  sudo -n install -m 0644 "$new" /etc/hosts.artex-sandbox && sudo -n mv -f /etc/hosts.artex-sandbox /etc/hosts || fail "could not write /etc/hosts"
+  sudo -n resolvectl flush-caches 2>/dev/null || true
+fi
+rm -f "$new"
+echo "done=yes"
+'
+
+# Starts the stack and waits for ARTEX to say it is healthy. Arguments: seconds, the
+# address the resolver answers containers at.
+G_UP='patience="${1:-240}"; address="$2"
+cd "$APP" || fail "there is no checkout: run artex-sandbox-ctl setup"
+conf=/etc/systemd/resolved.conf.d/zz-artex-sandbox-build.conf
+if sudo -n test -e "$conf"; then sudo -n rm -f "$conf"; sudo -n systemctl restart systemd-resolved; fi
+ss -lnu 2>/dev/null | grep -q "$address:53 " || sudo -n systemctl restart systemd-resolved
+d compose up -d --no-build --pull never >/dev/null 2>&1 || d compose up -d --no-build --pull never || fail "docker compose up failed"
+waited=0
+until [ "$(curl -s -m 3 -o /dev/null -w "%{http_code}" http://127.0.0.1:8787/api/health 2>/dev/null)" = 200 ]; do
+  [ "$waited" -ge "$patience" ] && fail "ARTEX did not answer within $patience seconds (artex-sandbox-ctl logs)"
+  sleep 3; waited=$((waited + 3))
+done
+echo "done=yes"
+'
+
+# The model in .env, saved as an LLM profile named artex.env. ARTEX v0.7.1 runs tasks on
+# a model that is only in its environment, but its web UI (System, LLM) lists profiles
+# and nothing else, so there the model looks unset. The row is written when it is
+# missing, or when the model in .env is not the one written last; a profile edited in
+# the UI stays as edited until then. It becomes the active profile only when there is
+# none. The key goes in as text on stdin: ARTEX seals a key it finds in the clear when
+# it starts, and reads its profiles then, so the panel is started again after a write.
+# Prints llm=saved|same|none|nokey|env, and model= and base=.
+G_LLM='cd "$APP" || fail "there is no checkout"
+get() {
+  local v
+  v="$(awk -F= -v k="$1" "\$1 == k && !f { sub(/^[^=]*=/, \"\"); print; f = 1 }" .env)"
+  case "$v" in \"*\") v="${v#\"}"; v="${v%\"}" ;; esac
+  printf "%s" "$v"
+}
+provider="$(get ARTEX_LLM_PROVIDER | tr "[:upper:]" "[:lower:]" | tr -d "[:space:]")"
+model="$(get ARTEX_LLM_MODEL)"; base="$(get ARTEX_LLM_BASE_URL)"; proxy="$(get ARTEX_LLM_PROXY)"
+okey="$(get OPENAI_API_KEY)"; akey="$(get ANTHROPIC_API_KEY)"
+# As agent.FromEnv reads them in ARTEX.
+if [ -z "$provider" ]; then
+  if [ -n "$akey" ]; then provider=anthropic; elif [ -n "$okey" ]; then provider=openai; else echo "llm=none"; exit 0; fi
+fi
+case "$provider" in
+  openai) format=openai; key="$okey"; : "${model:=gpt-4o}" ;;
+  openai-responses) format=openai-responses; key="$okey"; : "${model:=gpt-5}" ;;
+  ollama) format=ollama; key=""; : "${model:=llama3.2}" ;;
+  bedrock-gateway) echo "llm=env"; exit 0 ;;   # its token and headers stay in the environment
+  *) format=anthropic; key="$akey"; : "${model:=claude-opus-4-8}" ;;
+esac
+echo "model=$model"; echo "base=$base"
+if [ -z "$key" ] && [ "$format" != ollama ]; then echo "llm=nokey"; exit 0; fi
+psql() { din compose exec -T postgres psql -U artex -d artex -v ON_ERROR_STOP=1 -qAt "$@"; }
+mark="$HOME/.artex-llm-saved"
+print="$(printf "%s\n" "$format" "$base" "$proxy" "$model" "$key" | sha256sum | cut -d" " -f1)"
+there="$(echo "SELECT count(*) FROM llm_profiles WHERE name = \$\$artex.env\$\$" | psql)" || fail "could not read the LLM profiles of ARTEX"
+if [ "$there" = 1 ] && [ "$(cat "$mark" 2>/dev/null)" = "$print" ]; then echo "llm=same"; exit 0; fi
+# Each value between dollar quotes with a tag made here, so that nothing in it is read as SQL.
+tag="q$(openssl rand -hex 8)"
+case "$format$base$proxy$model$key" in *"$tag"*) fail "try again" ;; esac
+q() { printf "\$%s\$%s\$%s\$" "$tag" "$1" "$tag"; }
+hint="NULL"; [ "${#key}" -ge 4 ] && hint="chr(8230) || right($(q "$key"), 4)"
+printf "%s\n" "INSERT INTO llm_profiles (name, format, base_url, proxy, model, api_key, api_key_hint, is_default)
+VALUES ($(q artex.env), $(q "$format"), NULLIF($(q "$base"), \$\$\$\$), NULLIF($(q "$proxy"), \$\$\$\$), $(q "$model"),
+        NULLIF($(q "$key"), \$\$\$\$), $hint, NOT EXISTS (SELECT 1 FROM llm_profiles WHERE is_default))
+ON CONFLICT (name) DO UPDATE SET format = EXCLUDED.format, base_url = EXCLUDED.base_url, proxy = EXCLUDED.proxy,
+        model = EXCLUDED.model, api_key = EXCLUDED.api_key, api_key_hint = EXCLUDED.api_key_hint;" \
+  | psql || fail "could not save the model as an LLM profile"
+( umask 077; echo "$print" > "$mark" )
+d compose restart artex >/dev/null 2>&1 || fail "could not start the panel again"
+echo "llm=saved"
+'
+
+G_DOWN='cd "$APP" 2>/dev/null || exit 0
+command -v docker >/dev/null 2>&1 || exit 0
+d compose stop >/dev/null 2>&1 || fail "docker compose stop failed"
+clear_sandbox || fail "could not remove the task containers"
+echo "done=yes"
+'
+
+# After .env changed: the panel and the runner again, with what they started gone.
+G_RESTART='cd "$APP" || fail "there is no checkout"
+clear_sandbox
+d compose up -d --no-build --pull never --force-recreate artex artex-runner >/dev/null 2>&1 || fail "could not recreate ARTEX"
+echo "done=yes"
+'
+
+# The setup token of this start, while no password is set.
+G_TOKEN='cd "$APP" 2>/dev/null || exit 0
+id="$(d compose ps -q artex 2>/dev/null)"; [ -n "$id" ] || exit 0
+case "$(curl -fsS -m 3 http://127.0.0.1:8787/api/auth/status 2>/dev/null)" in
+  *"\"initialized\":true"*|*"\"password_set\":true"*|*"\"has_password\":true"*) exit 0 ;;
+esac
+d logs --since "$(d inspect -f "{{.State.StartedAt}}" "$id")" "$id" 2>&1 \
+  | sed -n "s/.*Setup token for the \/setup page: //p" | tail -n 1 | tr -cd "A-Za-z0-9_-"
+'
+
+G_STATUS='built="$(cat "$HOME/.artex-built" 2>/dev/null)"; echo "built=${built:-no}"
+systemctl is-active -q artex-gate.service 2>/dev/null && echo "relay=running" || echo "relay=down"
+cd "$APP" 2>/dev/null || { echo "checkout=absent"; exit 0; }
+echo "checkout=$(git rev-parse HEAD 2>/dev/null)"
+d compose ps -a --format "{{.Service}} {{.State}} {{.Health}}" 2>/dev/null | sed "s/^/service=/"
+echo "tasks=$(d ps -q --filter label=artex.managed_by=artex-runner 2>/dev/null | wc -l | tr -d " ")"
+id="$(d compose ps -q artex 2>/dev/null)"
+[ -n "$id" ] && echo "sandbox=$(d exec "$id" printenv ARTEX_SANDBOX 2>/dev/null)"
+echo "health=$(curl -s -m 3 -o /dev/null -w "%{http_code}" http://127.0.0.1:8787/api/health 2>/dev/null)"
+echo "disk=$(df -h --output=used,size,pcent / | tail -n 1 | xargs)"
+'
+
+# One connection attempt from the guest for each "host:port" argument.
+# Open: it connected and was still connected, or had spoken, six seconds on. (The relay
+# takes a connection to an allowed address before the gate has reached the far end;
+# when the gate cannot, the connection is closed.)
+G_REACH='python3 - "$@" <<"PYEOF"
+import socket, sys, threading
+def reach(to):
+    host, port = to.rsplit(":", 1)
+    verdict = "blocked"
+    try:
+        s = socket.create_connection((host, int(port)), timeout=6)
+        s.settimeout(6)
+        try:
+            verdict = "open" if s.recv(1) else "blocked"
+        except socket.timeout:
+            verdict = "open"
+        except OSError:
+            pass
+        s.close()
+    except OSError:
+        pass
+    results[to] = verdict
+results = {}
+threads = [threading.Thread(target=reach, args=(to,)) for to in sys.argv[1:]]
+for t in threads: t.start()
+for t in threads: t.join()
+for to in sys.argv[1:]: print(results.get(to, "blocked"), to)
+PYEOF
+'
+
+# Logs. Arguments: what, lines, follow (yes|no), a task id.
+G_LOGS='what="$1"; lines="$2"; follow="$3"; task="${4:-}"
+cd "$APP" || fail "there is no checkout"
+f=""; [ "$follow" = yes ] && f="-f"
+case "$what" in
+  artex|artex-runner|postgres) exec sudo -n docker compose logs --no-log-prefix --tail "$lines" $f "$what" ;;
+  all) exec sudo -n docker compose logs --tail "$lines" $f ;;
+  tasks)
+    echo "Tasks with an egress audit (newest last):"
+    sudo -n ls -1tr data/egress-audit 2>/dev/null | sed "s/^/  /"
+    echo "Running now:"
+    d ps --filter label=artex.managed_by=artex-runner --format "  {{.Names}}  {{.Status}}" ;;
+  egress)
+    [ -n "$task" ] || task="$(sudo -n ls -1t data/egress-audit 2>/dev/null | head -n 1)"
+    [ -n "$task" ] || { echo "no task has made a connection yet"; exit 0; }
+    case "$task" in *[!A-Za-z0-9._-]*) fail "not a task id: $task" ;; esac
+    file="data/egress-audit/$task/egress.jsonl"
+    sudo -n test -f "$file" || fail "no egress audit for task $task (artex-sandbox-ctl logs --tasks)"
+    echo "# task $task: $file" >&2
+    exec sudo -n tail -n "$lines" $f "$file" ;;
+  worker)
+    [ -n "$task" ] || fail "which task? artex-sandbox-ctl logs --worker <task>"
+    id="$(d ps -aq --filter label=artex.managed_by=artex-runner --filter "name=worker-$task" | head -n 1)"
+    [ -n "$id" ] || fail "no worker container for task $task"
+    exec sudo -n docker logs --tail "$lines" $f "$id" ;;
+esac
+'
+
+# Writes a backup to stdout: MANIFEST, db.dump and files.tar in one tar.
+# Arguments: hot|cold, tag.
+G_BACKUP='mode="$1"; ref="$2"
+cd "$APP" || fail "there is no checkout"
+work="$(mktemp -d)" || fail "mktemp"; trap "sudo -n rm -rf \"$work\"" EXIT
+d compose exec -T postgres pg_dump -U artex -d artex -Fc --no-owner --no-privileges > "$work/db.dump" || fail "pg_dump failed (is the stack up?)"
+was=no
+if [ "$mode" = cold ] && [ -n "$(d compose ps -q --status running artex 2>/dev/null)" ]; then was=yes; d compose stop artex artex-runner >/dev/null 2>&1; fi
+files=""; for f in data keys skills; do [ -e "$f" ] && files="$files $f"; done
+# tar exits 1 when a file changed under it, which a hot backup allows.
+sudo -n tar -C "$APP" -cf "$work/files.tar" $files; rc=$?
+[ "$was" = yes ] && d compose up -d --no-build --pull never >/dev/null 2>&1
+[ "$rc" -le 1 ] || fail "tar failed"
+sudo -n chown "$(id -u)" "$work/files.tar"
+{ echo "format=1"; echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "mode=$mode"; echo "arch=$(uname -m)"
+  echo "postgres=$(d compose exec -T postgres postgres --version 2>/dev/null | awk "{ print \$3 }")"; echo "artex_ref=$ref"; } > "$work/MANIFEST"
+tar -C "$work" -cf - MANIFEST db.dump files.tar
+'
+
+# Replaces the database and the files with the backup at $1. What was there is moved
+# to ~/artex-replaced-<time>/ in the guest, not deleted.
+G_RESTORE='tarball="$1"
+cd "$APP" || fail "there is no checkout"
+work="$(mktemp -d)" || fail "mktemp"; trap "sudo -n rm -rf \"$work\" \"$tarball\"" EXIT
+tar -C "$work" -xf "$tarball" || fail "could not read the backup"
+[ -f "$work/db.dump" ] && [ -f "$work/files.tar" ] || fail "not a backup this knows: no db.dump and files.tar in it"
+d compose stop artex artex-runner >/dev/null 2>&1
+clear_sandbox
+d compose up -d --no-build --pull never postgres >/dev/null 2>&1 || fail "could not start PostgreSQL"
+waited=0
+until d compose exec -T postgres pg_isready -U artex -d postgres >/dev/null 2>&1; do
+  [ "$waited" -ge 60 ] && fail "PostgreSQL did not come up"; sleep 2; waited=$((waited + 2))
+done
+aside="$HOME/artex-replaced-$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$aside"
+d compose exec -T postgres pg_dump -U artex -d artex -Fc --no-owner --no-privileges > "$aside/db.dump" 2>/dev/null || rm -f "$aside/db.dump"
+for f in data keys skills; do [ -e "$f" ] && sudo -n mv "$f" "$aside/"; done
+d compose exec -T postgres dropdb -U artex --if-exists --force artex || fail "could not drop the database"
+d compose exec -T postgres createdb -U artex -O artex artex || fail "could not create the database"
+din compose exec -T postgres pg_restore -U artex -d artex --no-owner --no-privileges --exit-on-error < "$work/db.dump" \
+  || fail "pg_restore failed; what was there before is in $aside"
+sudo -n tar -C "$APP" -xf "$work/files.tar" --exclude=artex.env --exclude=config.json || fail "could not unpack the files"
+[ -d skills ] || git checkout -- skills 2>/dev/null
+echo "replaced=$aside"
+'
+
+# ---- the guest's side of the gate, as files ------------------------------------------
+# The relay. It runs in the namespace at the far end of the guest's default route.
+# It keeps a copy of the gate's policy as nft rules there: a TCP connection to an
+# allowed address is handed to the relay (a redirect), which asks the gate on the Mac
+# for it and joins the two; anything else is dropped unanswered, as a firewall would,
+# and counted, and the counts are passed to the gate for its log. While a build window
+# is open the relay also carries DNS questions to the gate.
+# The copy saves a refused connection from looking open for a moment. It is not the
+# boundary: change it in the guest and the gate still refuses.
+relay_text() {
+  cat <<'PYEOF'
+#!/usr/bin/env python3
+# The guest's relay to the gate of artex-sandbox-ctl. Written by that script.
+# It decides nothing: the gate on the Mac does.
+import json, socket, struct, subprocess, sys, threading, time
+
+SOCK, PORT, HERE = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+NEVER = ("0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, "
+         "192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3")
+
+
+def gate(target):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(15)
+    try:
+        s.connect(SOCK)
+        s.sendall(("CONNECT %s\n" % target).encode())
+        line = b""
+        while not line.endswith(b"\n"):
+            ch = s.recv(1)
+            if not ch or len(line) > 200:
+                raise OSError("the gate hung up")
+            line += ch
+        if not line.startswith(b"OK"):
+            raise OSError(line.decode("ascii", "replace").strip())
+    except OSError:
+        s.close()
+        return None
+    s.settimeout(None)
+    return s
+
+
+def pump(a, b):
+    try:
+        while True:
+            data = a.recv(65536)
+            if not data:
+                break
+            b.sendall(data)
+    except OSError:
+        pass
+    try:
+        b.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+
+
+def tcp(c):
+    up = None
+    try:
+        raw = c.getsockopt(socket.SOL_IP, 80, 16)          # SO_ORIGINAL_DST
+        port = struct.unpack("!H", raw[2:4])[0]
+        ip = socket.inet_ntoa(raw[4:8])
+        up = gate("dns:53" if (ip, port) == (HERE, 53) else "%s:%d" % (ip, port))
+        if up is None:
+            # Refused: a reset, as a closed port would give.
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            return
+        c.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        t = threading.Thread(target=pump, args=(c, up), daemon=True)
+        t.start()
+        pump(up, c)
+        t.join()
+    except OSError:
+        pass
+    finally:
+        c.close()
+        if up is not None:
+            up.close()
+
+
+def readn(s, n):
+    data = b""
+    while len(data) < n:
+        more = s.recv(n - len(data))
+        if not more:
+            raise OSError("short answer")
+        data += more
+    return data
+
+
+def dns(u, question, who):
+    s = gate("dns:53")
+    if s is None:
+        return
+    try:
+        s.settimeout(8)
+        s.sendall(struct.pack("!H", len(question)) + question)
+        size = struct.unpack("!H", readn(s, 2))[0]
+        u.sendto(readn(s, size), who)
+    except OSError:
+        pass
+    finally:
+        s.close()
+
+
+def udp():
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    u.bind((HERE, 53))
+    while True:
+        try:
+            question, who = u.recvfrom(4096)
+        except OSError:
+            continue
+        threading.Thread(target=dns, args=(u, question, who), daemon=True).start()
+
+
+def ask(line):
+    # One question to the gate; its answer, or None.
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(5)
+    try:
+        s.connect(SOCK)
+        s.sendall(line.encode() + b"\n")
+        data = b""
+        while not data.endswith(b"end\n") and not data.endswith(b"OK\n"):
+            more = s.recv(65536)
+            if not more:
+                return None
+            data += more
+        return data.decode("ascii", "replace")
+    except OSError:
+        return None
+    finally:
+        s.close()
+
+
+def rules(policy):
+    allow = []
+    build = False
+    for line in (policy or "").splitlines():
+        p = line.split()
+        if p[:1] == ["allow"] and len(p) == 3:
+            allow.append("%s . %s" % (socket.inet_ntoa(socket.inet_aton(p[1])), int(p[2])))
+        elif p == ["mode", "build"]:
+            build = True
+    out = ["table ip artex_gate", "delete table ip artex_gate", "table ip artex_gate {",
+           "  set allowed { type ipv4_addr . inet_service; %s }" % ("elements = { %s }" % ", ".join(allow) if allow else ""),
+           "  set tried { type ipv4_addr . inet_service; size 1024; flags dynamic,timeout; timeout 10m; counter; }",
+           "  chain pre {", "    type nat hook prerouting priority dstnat; policy accept;",
+           '    iifname != "gate1" return',
+           "    ip daddr . tcp dport @allowed redirect to :%d" % PORT]
+    if build:
+        out += ["    ip daddr %s tcp dport 53 redirect to :%d" % (HERE, PORT),
+                "    ip daddr != { %s } tcp dport { 80, 443 } redirect to :%d" % (NEVER, PORT)]
+    out += ["  }", "  chain dropped {", "    type filter hook prerouting priority -90; policy accept;",
+            '    iifname "gate1" fib daddr type != local meta l4proto { tcp, udp } update @tried { ip daddr . th dport }',
+            "  }", "}"]
+    return "\n".join(out) + "\n"
+
+
+def tried():
+    # What the dropped chain has counted: {"ip:port": packets}.
+    out = subprocess.run(["nft", "-j", "list", "set", "ip", "artex_gate", "tried"],
+                         capture_output=True, text=True, timeout=10).stdout
+    found = {}
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "elem" in node and isinstance(node["elem"], dict) and "val" in node["elem"]:
+                e = node["elem"]
+                pair = e["val"].get("concat") if isinstance(e["val"], dict) else None
+                if pair and len(pair) == 2:
+                    found["%s:%s" % (pair[0], pair[1])] = int(e.get("counter", {}).get("packets", 0))
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+    walk(json.loads(out or "{}"))
+    return found
+
+
+def sync():
+    loaded = None
+    seen = {}
+    while True:
+        try:
+            policy = ask("POLICY")
+            want = rules(policy)           # with the gate out of reach: nothing is allowed
+            if want != loaded:
+                subprocess.run(["nft", "-f", "-"], input=want, text=True, check=True, timeout=10)
+                loaded = want
+                seen = {}
+            now = tried()
+            for where, n in now.items():
+                more = n - seen.get(where, 0) if n >= seen.get(where, 0) else n
+                if more > 0 and policy is not None:
+                    ask("TRIED %s %d" % (where, more))
+            seen = now
+        except Exception as e:
+            print("sync:", e, file=sys.stderr, flush=True)
+        time.sleep(2)
+
+
+subprocess.run(["nft", "-f", "-"], input=rules(None), text=True, check=True, timeout=10)
+threading.Thread(target=sync, daemon=True).start()
+threading.Thread(target=udp, daemon=True).start()
+server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+server.bind(("0.0.0.0", PORT))
+server.listen(512)
+while True:
+    try:
+        c, _ = server.accept()
+    except OSError:
+        continue
+    threading.Thread(target=tcp, args=(c,), daemon=True).start()
+PYEOF
+}
+relay_net_text() {
+  cat <<EOF
+#!/bin/bash
+# Written by $CTL. The guest's default route goes into gate0; gate1, its other
+# end, is in the namespace $GATE_NS, where the relay listens and keeps the rules.
+set -eu
+ns=$GATE_NS
+ip netns list | grep -q "^\$ns\\b" || ip netns add "\$ns"
+ip link show gate0 >/dev/null 2>&1 || ip link add gate0 type veth peer name gate1 netns "\$ns"
+ip addr replace $GATE_NET.1/30 dev gate0
+ip link set gate0 up
+ip -n "\$ns" link set lo up
+ip -n "\$ns" addr replace $GATE_NET.2/30 dev gate1
+ip -n "\$ns" link set gate1 up
+ip -n "\$ns" route replace default via $GATE_NET.1
+ip route replace default via $GATE_NET.2 dev gate0 metric 10
+EOF
+}
+relay_unit_text() {
+  cat <<EOF
+[Unit]
+Description=The guest's relay to the gate on the Mac ($CTL)
+Before=docker.service
+
+[Service]
+ExecStartPre=/usr/local/sbin/artex-gate-net
+ExecStart=/usr/sbin/ip netns exec $GATE_NS /usr/bin/python3 /usr/local/sbin/artex-gate $GUEST_GATE_SOCK $GATE_PORT $GATE_NET.2
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+# The guest's resolver answers containers at the guest's own address. It knows the
+# names in /etc/hosts; anything else it has nobody to ask who answers.
+resolver_text() {
+  cat <<EOF
+[Resolve]
+DNSStubListenerExtra=$GATE_NET.1
+FallbackDNS=
+LLMNR=no
+MulticastDNS=no
+EOF
+}
+daemon_text() {
+  cat <<EOF
+{
+  "dns": ["$GATE_NET.1"],
+  "default-address-pools": [{"base": "172.20.0.0/14", "size": 24}],
+  "log-driver": "json-file",
+  "log-opts": {"max-size": "20m", "max-file": "3"}
+}
+EOF
+}
+plumb() {
+  guest_run "$G_PLUMB" "$(relay_text)" "$(relay_net_text)" "$(relay_unit_text)" "$(resolver_text)" "$(daemon_text)" "$GATE_NET.1" >/dev/null \
+    || die "could not set up the guest's side of the gate"
+}
+
+# ---- the allow-list ----------------------------------------------------------------
+# state/allow-list, a line each:  host:port <TAB> as it was given <TAB> note [<TAB> budget]
+# The budget is what the guest may send there in an hour, in MB: 0 is no limit, and
+# none, or "-", is the default (ARTEX_SBX_UP_HOUR_MB).
+#
+# An entry is one host and one TCP port. Nothing else leaves the guest: not another
+# port on the same host, not DNS, not ICMP or UDP, not IPv6. A name is resolved on this
+# Mac when the list is applied, and each address it has then is opened on that port.
+
+is_ipv4() {
+  local IFS=. o
+  printf '%s' "$1" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' || return 1
+  for o in $1; do [ "$o" -le 255 ] || return 1; done
+}
+# parse_endpoint <url | host:port>  ->  EP_HOST EP_PORT EP_SHOWN
+parse_endpoint() {
+  local in="$1" rest scheme host port
+  case "$in" in
+    http://*)  scheme=http;  rest="${in#http://}" ;;
+    https://*) scheme=https; rest="${in#https://}" ;;
+    tcp://*)   scheme=tcp;   rest="${in#tcp://}" ;;
+    *://*)     die "not a scheme this knows (http, https, tcp): $in" ;;
+    *)         scheme=tcp;   rest="$in" ;;
+  esac
+  rest="${rest%%/*}"; rest="${rest%%\?*}"; rest="${rest%%#*}"
+  case "$rest" in
+    "")   die "no host in: $in" ;;
+    *@*)  die "leave the user and password out: $in" ;;
+    \[*|*:*:*) die "IPv6 is not supported: the gate refuses all of it: $in" ;;
+  esac
+  if [ "${rest#*:}" != "$rest" ]; then host="${rest%%:*}"; port="${rest##*:}"; else host="$rest"; port=""; fi
+  if [ -z "$port" ]; then
+    case "$scheme" in
+      http) port=80 ;; https) port=443 ;;
+      *) die "which port? write it as host:port or with http:// or https://: $in" ;;
+    esac
+  fi
+  case "$port" in ""|*[!0-9]*) die "not a port: $port" ;; esac
+  [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || die "not a port: $port"
+  host="$(printf '%s' "$host" | tr 'A-Z' 'a-z')"
+  if is_ipv4 "$host"; then
+    case "$host" in
+      127.*|0.*|169.254.*|22[4-9].*|2[3-5][0-9].*) die "not an address a guest can be let to: $host" ;;
+      "$LIMA_NET".*|"$GATE_NET".*) die "$host is on one of the guest's own networks: it never comes to the gate" ;;
+      172.17.*|172.2[0-3].*) die "$host is in the range Docker uses inside the guest: the guest routes it to its own containers, never to the gate" ;;
+    esac
+  else
+    printf '%s' "$host" | grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$' \
+      || die "not a host name or an IPv4 address (no wildcards): $host"
+    case "$host" in
+      localhost|*.localhost) die "localhost in the guest is the guest. Name the machine: $host" ;;
+      *[!0-9.]*) ;;
+      *) die "not an IPv4 address: $host" ;;
+    esac
+  fi
+  EP_HOST="$host"; EP_PORT="$port"
+  case "$scheme" in
+    http)  if [ "$port" = 80 ];  then EP_SHOWN="http://$host";  else EP_SHOWN="http://$host:$port";  fi ;;
+    https) if [ "$port" = 443 ]; then EP_SHOWN="https://$host"; else EP_SHOWN="https://$host:$port"; fi ;;
+    *)     EP_SHOWN="$host:$port" ;;
+  esac
+}
+al_has() { awk -F'\t' -v k="$1" '$1 == k { f = 1 } END { exit !f }' "$ALLOW_LIST"; }
+al_count() { awk 'NF { n++ } END { print n + 0 }' "$ALLOW_LIST"; }
+al_names() { awk -F'\t' 'NF { h = $1; sub(/:[0-9]+$/, "", h); if (h ~ /[a-z]/ && !seen[h]++) print h }' "$ALLOW_LIST"; }
+# The addresses an entry's host stands for: itself, or what this Mac resolved a name to.
+addresses_of() {
+  if is_ipv4 "$1"; then echo "$1"; else awk -v n="$1" '$1 == n { print $2 }' "$RESOLVED"; fi
+}
+
+# Looks the allow-list's names up on this Mac. A name with no address opens nothing.
+resolve_names() {
+  local names name
+  names="$(al_names)"
+  if [ -z "$names" ]; then : > "$RESOLVED"; return 0; fi
+  # shellcheck disable=SC2086
+  "$PY" -c 'import socket, sys
+for name in sys.argv[1:]:
+    seen = set()
+    try:
+        found = socket.getaddrinfo(name, None, socket.AF_INET, socket.SOCK_STREAM)
+    except OSError:
+        continue
+    for entry in found:
+        if entry[4][0] not in seen:
+            seen.add(entry[4][0])
+            print(name, entry[4][0])' $names > "$RESOLVED.tmp" || die "could not look the allow-list's names up"
+  mv "$RESOLVED.tmp" "$RESOLVED"
+  for name in $names; do
+    [ -n "$(addresses_of "$name")" ] || warn "this Mac has no IPv4 address for $name: its entries open nothing until it does (network-allow-list apply)"
+  done
+}
+# The policy the gate reads. closed: the allow-list and nothing else. build: also DNS
+# at the build servers and the public web on 80 and 443, until a time written in the
+# policy itself: the gate shuts the window then, with or without this script.
+write_policy() {
+  local profile="$1" key shown note own host port a
+  case "$UP_KBIT$UP_HOUR_MB" in ""|*[!0-9]*) die "ARTEX_SBX_UP_KBIT and ARTEX_SBX_UP_HOUR_MB are whole numbers (0: no limit)" ;; esac
+  {
+    echo "mode $profile"
+    echo "rate $((UP_KBIT * 125))"
+    echo "budget $((UP_HOUR_MB * 1000000))"
+    if [ "$profile" = build ]; then
+      echo "until $(( $(date +%s) + BUILD_MINUTES * 60 ))"
+      echo "dns $BUILD_DNS"
+    fi
+    while IFS=$'\t' read -r key shown note own; do
+      [ -n "$key" ] || continue
+      host="${key%:*}"; port="${key##*:}"
+      for a in $(addresses_of "$host"); do
+        echo "allow $a $port $shown"
+        case "$own" in ""|*[!0-9]*) ;; *) echo "budget-of $a $port $((own * 1000000))" ;; esac
+      done
+    done < "$ALLOW_LIST"
+  } > "$POLICY.tmp"
+  mv "$POLICY.tmp" "$POLICY"
+}
+policy_mode() {
+  [ -f "$POLICY" ] || { echo unset; return; }
+  awk -v now="$(date +%s)" '$1 == "mode" { m = $2 } $1 == "until" { u = $2 } END { if (m == "build" && now < u) print "build"; else print "closed" }' "$POLICY"
+}
+
+vm_state() {
+  [ -d "$INST" ] || { echo absent; return 0; }
+  local s; s="$(limactl list --format '{{.Status}}' "$NAME" 2>/dev/null | head -n 1 | tr 'A-Z' 'a-z')"
+  echo "${s:-absent}"
+}
+guest_answers() { [ "$(vm_state)" = running ] && gssh true </dev/null 2>/dev/null; }
+push_pins() {
+  local pins=() name a
+  for name in $(al_names); do for a in $(addresses_of "$name"); do pins+=("$a $name"); done; done
+  guest_run "$G_PINS" ${pins[@]+"${pins[@]}"} >/dev/null || warn "could not pin the allow-list's names in the guest"
+}
+# The allow-list, to the gate's policy (the gate reads it within a second and cuts
+# what is no longer allowed) and its names to the guest.
+apply_allow_list() {
+  resolve_names
+  write_policy closed
+  if have limactl && guest_answers; then push_pins; fi
+}
+
+cmd_allow_list() {
+  init_state
+  local sub="${1:-list}"; [ $# -gt 0 ] && shift
+  case "$sub" in
+    list|ls)
+      if [ "$(al_count)" -eq 0 ]; then
+        echo "The allow-list is empty: the guest can reach nothing."
+        echo "Add to it with: $CTL network-allow-list add http://192.168.1.20:4000 llm-gateway"
+        return 0
+      fi
+      awk -F'\t' 'NF { own = $4 == "" || $4 == "-" ? "" : ($4 == 0 ? "   (sends without a budget)" : "   (sends " $4 " MB an hour)")
+                       printf "%-32s %-26s %s%s\n", $2, $1, $3, own }' "$ALLOW_LIST"
+      ;;
+    add)
+      [ $# -ge 1 ] || die "usage: $CTL network-allow-list add <url | host:port> [note]"
+      parse_endpoint "$1"; shift
+      local key="$EP_HOST:$EP_PORT" note
+      note="$(printf '%s' "$*" | tr '\t\n"' '   ')"
+      if al_has "$key"; then
+        echo "already there: $key"
+      else
+        printf '%s\t%s\t%s\n' "$key" "$EP_SHOWN" "${note:--}" >> "$ALLOW_LIST"
+        echo "added $EP_SHOWN ($EP_HOST, TCP port $EP_PORT)"
+        case "$EP_SHOWN" in
+          http://*) [ "$EP_PORT" = 80 ] && info "only port 80. If it redirects to https, add https://$EP_HOST too." ;;
+        esac
+      fi
+      apply_allow_list
+      gate_alive && info "the gate has it" || info "the gate is not running: $CTL up starts it with this list"
+      ;;
+    rm|remove|del|delete)
+      [ $# -ge 1 ] || die "usage: $CTL network-allow-list rm <url | host:port>"
+      parse_endpoint "$1"
+      local key="$EP_HOST:$EP_PORT"
+      al_has "$key" || die "not on the allow-list: $key"
+      awk -F'\t' -v k="$key" '$1 != k' "$ALLOW_LIST" > "$ALLOW_LIST.tmp" && mv "$ALLOW_LIST.tmp" "$ALLOW_LIST"
+      echo "removed $key"
+      apply_allow_list
+      gate_alive && info "the gate has it: its connections are cut" || info "the gate is not running"
+      ;;
+    budget)
+      # What the guest may send to an entry in an hour, in place of the default.
+      [ $# -eq 2 ] || die "usage: $CTL network-allow-list budget <url | host:port> <MB an hour | none | default>"
+      parse_endpoint "$1"
+      local key="$EP_HOST:$EP_PORT" own
+      al_has "$key" || die "not on the allow-list: $key"
+      case "$2" in
+        default) own="-" ;;
+        none|0)  own=0 ;;
+        ""|*[!0-9]*) die "a whole number of MB, or none, or default: $2" ;;
+        *)       own="$((10#$2))" ;;
+      esac
+      awk -F'\t' -v OFS='\t' -v k="$key" -v own="$own" \
+        '$1 == k { print $1, $2, ($3 == "" ? "-" : $3), own; next } { print }' "$ALLOW_LIST" > "$ALLOW_LIST.tmp" \
+        && mv "$ALLOW_LIST.tmp" "$ALLOW_LIST"
+      case "$own" in
+        -) echo "$key: the default again ($([ "$UP_HOUR_MB" = 0 ] && echo "no limit" || echo "$UP_HOUR_MB MB an hour"))" ;;
+        0) echo "$key: no budget. The guest may send it as much as the rate lets through" ;;
+        *) echo "$key: $own MB an hour" ;;
+      esac
+      apply_allow_list
+      gate_alive && info "the gate has it" || info "the gate is not running: $CTL up starts it with this list"
+      ;;
+    apply)
+      apply_allow_list
+      echo "applied ($(al_count) entries)$(gate_alive || echo "; the gate is not running: $CTL up")"
+      ;;
+    show)
+      # The policy as the gate has it loaded now, with what each entry has counted.
+      gate_alive || die "the gate is not running: $CTL up"
+      sleep 2
+      cat "$GATE_STATUS"
+      echo
+      if [ "$(vm_state)" = running ]; then
+        if ha_confined; then echo "Lima's host agent (pid $(ha_pid)) is confined by $PROFILE:"
+        else echo "${R}Lima's host agent (pid $(ha_pid)) is NOT confined: the guest's network card is open. Run: $CTL up${N}"; fi
+        sed 's/^/  /' "$PROFILE"
+      fi
+      ;;
+    test)
+      # From the guest: does a TCP connection open? With nothing named, every entry,
+      # and one address that must fail.
+      need_guest
+      gate_alive || warn "the gate is not running: everything will be blocked ($CTL up)"
+      local targets=() line verdict to bad=0
+      if [ $# -ge 1 ]; then
+        for line in "$@"; do parse_endpoint "$line"; targets+=("$EP_HOST:$EP_PORT"); done
+      else
+        while IFS=$'\t' read -r line _; do [ -n "$line" ] && targets+=("$line"); done < "$ALLOW_LIST"
+        targets+=("1.1.1.1:443")
+      fi
+      while read -r verdict to; do
+        if [ "$verdict" = open ]; then
+          if al_has "$to"; then printf '%sopen%s     %s\n' "$G" "$N" "$to"
+          else printf '%sOPEN%s     %s   %s(not on the allow-list: this should be blocked)%s\n' "$R" "$N" "$to" "$R" "$N"; bad=1; fi
+        else
+          if al_has "$to"; then printf '%sblocked%s  %s   (on the allow-list: is it up, and can this Mac reach it? %s logs --gate)\n' "$Y" "$N" "$to" "$CTL"; bad=1
+          else printf '%sblocked%s  %s\n' "$G" "$N" "$to"; fi
+        fi
+      done < <(guest_run "$G_REACH" "${targets[@]}")
+      return "$bad"
+      ;;
+    *)
+      die "usage: $CTL network-allow-list [list | add <url> [note] | rm <url> | budget <url> <MB | none | default> | apply | show | test [url...]]"
+      ;;
+  esac
+}
+
+# ---- the guest ----------------------------------------------------------------------
+port_free() { ! (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+lima_yaml() {
+  cat <<EOF
+# Written by $CTL setup. The instance is made from this once; editing it
+# afterwards changes nothing. Start the guest with \`$CTL up\`, never with
+# \`limactl start\`: only the first runs Lima's host agent confined.
+minimumLimaVersion: 2.3.0
+vmType: vz
+arch: aarch64
+images:
+- location: "$IMAGE_FILE"
+  arch: aarch64
+  digest: "sha256:$IMAGE_SHA256"
+cpus: $CPUS
+memory: "${MEMORY_MB}MiB"
+disk: "${DISK_GB}GiB"
+# Nothing of this Mac is mounted in the guest, no guest agent runs, and Lima forwards
+# no port but ssh.
+mounts: []
+plain: true
+containerd:
+  system: false
+  user: false
+ssh:
+  localPort: $SSH_PORT
+  loadDotSSHPubKeys: false
+  forwardAgent: false
+  overVsock: false
+user:
+  name: $GUEST_USER
+  home: /home/$GUEST_USER
+# The guest cannot reach this Mac's loopback through its network card. (The Seatbelt
+# profile denies the same and more; this is Lima saying it too.)
+networkOpts:
+  hostLoopback: false
+propagateProxyEnv: false
+upgradePackages: false
+EOF
+}
+
+fetch_image() {
+  matches() { echo "$IMAGE_SHA256  $1" | shasum -a 256 -c - >/dev/null 2>&1; }
+  if [ ! -f "$IMAGE_FILE" ]; then
+    step "the guest image: downloading ${IMAGE_URL##*/}"
+    curl -fL --proto '=https' --retry 5 --retry-delay 3 -C - -o "$IMAGE_FILE.part" "$IMAGE_URL" || die "could not download the image"
+    mv "$IMAGE_FILE.part" "$IMAGE_FILE"
+  fi
+  matches "$IMAGE_FILE" || die "$IMAGE_FILE does not have the pinned checksum"
+}
+
+make_guest() {
+  local port="$SSH_PORT_WANTED" try
+  for try in 0 1 2 3 4 5 6 7 8 9; do
+    port_free "$((SSH_PORT_WANTED + try))" && { port="$((SSH_PORT_WANTED + try))"; break; }
+    [ "$try" -lt 9 ] || die "ports $SSH_PORT_WANTED to $((SSH_PORT_WANTED + 9)) are taken on this Mac: set ARTEX_SBX_SSH_PORT"
+  done
+  echo "$port" > "$SSH_PORT_FILE"
+  write_profile
+  fetch_image
+  lima_yaml > "$LIMA_YAML"
+  step "making the guest: $MEMORY_MB MB, $CPUS processors, $DISK_GB GB (Lima instance $NAME)"
+  # Under the profile too: making it needs no network, and this shows it.
+  sbx limactl create --tty=false --name "$NAME" "$LIMA_YAML" >> "$LIMA_LOG" 2>&1 || die "limactl create failed (see $LIMA_LOG)"
+}
+
+# Starts the guest, with Lima's host agent under the profile. A guest found running
+# any other way is stopped first: its network card would be open.
+start_guest() {
+  write_profile
+  start_gate
+  local state; state="$(vm_state)"
+  if [ "$state" = running ] && ! ha_confined; then
+    warn "the guest is running, but Lima's host agent is not confined by $PROFILE (was it started with limactl start?). Stopping it."
+    stop_tunnel
+    limactl stop "$NAME" >> "$LIMA_LOG" 2>&1 || limactl stop -f "$NAME" >> "$LIMA_LOG" 2>&1 || die "could not stop the guest"
+    state="$(vm_state)"
+  fi
+  case "$state" in
+    running) ;;
+    stopped)
+      step "starting the guest"
+      rm -f "$STARTED"
+      sbx limactl start --tty=false "$NAME" >> "$LIMA_LOG" 2>&1 || die "limactl start failed (see $LIMA_LOG, and $INST/ha.stderr.log)"
+      echo "$(ha_pid) $(sum_of "$PROFILE")" > "$STARTED"
+      ;;
+    absent) die "there is no guest: run $CTL setup" ;;
+    *) die "the guest is $state: not for this to guess at (limactl list; $CTL destroy --yes removes it)" ;;
+  esac
+  ha_confined || die "the guest is up but Lima's host agent is not confined. Stopping short: $CTL down"
+  local i
+  for i in $(seq 1 30); do
+    gssh true </dev/null 2>/dev/null && return 0
+    sleep 2
+  done
+  die "cannot log in to the guest (ssh -F $INST/ssh.config lima-$NAME)"
+}
+need_guest() {
+  have limactl || die "Lima is not installed. Run: $CTL up"
+  [ -d "$INST" ] || die "there is no guest yet. Run: $CTL up"
+  guest_answers || die "the guest does not answer. Run: $CTL up"
+}
+
+WINDOW=closed
+open_window() {
+  step "opening the gate for the build: DNS at $BUILD_DNS and the public web, for $BUILD_MINUTES minutes at most"
+  WINDOW=open
+  trap 'close_window' EXIT
+  trap 'exit 130' INT TERM
+  write_policy build
+  sleep 2   # the gate reads the policy within a second
+  guest_run "$G_DNS_OPEN" "$GATE_NET.2" || die "the guest has no way out with the window open"
+}
+close_window() {
+  [ "$WINDOW" = open ] || return 0
+  WINDOW=closed
+  trap - EXIT
+  write_policy closed
+  guest_run "$G_DNS_CLOSE" >/dev/null 2>&1 || true
+  step "the gate is closed again"
+}
+
+push_env() { # says env=changed or env=same
+  gssh 'umask 077; cat > "$HOME/.artex-env.user"' < "$ENV_FILE" || die "could not copy artex.env into the guest"
+  guest_run "$G_ENV" "$ARTEX_REF" "$ARTEX_COMMIT" | value env
+}
+
+cmd_setup() {
+  local rebuild=no
+  while [ $# -gt 0 ]; do
+    case "$1" in --rebuild) rebuild=yes ;; *) die "usage: $CTL setup [--rebuild]" ;; esac; shift
+  done
+  init_state
+  need_tools
+  [ "$(policy_mode)" != build ] || warn "a build window was left open; closing it"
+  step "the gate on this Mac: closed but for $(al_count) allow-list entries"
+  resolve_names
+  write_policy closed
+  if [ "$(vm_state)" = absent ]; then make_guest; fi
+  start_guest
+  info "Lima's host agent (pid $(ha_pid)) is confined by $PROFILE; the gate is pid $(gate_pid)"
+  plumb
+  start_tunnel || die "could not open the ssh connection that carries the gate to the guest"
+
+  local built; built="$(guest_run "$G_STATUS" | value built)"
+  if [ "$rebuild" = yes ] || [ "$built" != "$ARTEX_COMMIT" ]; then
+    guest_run "$G_DOWN" >/dev/null 2>&1 || true
+    open_window
+    step "the guest's packages and Docker"
+    guest_run "$G_PROVISION" 2>&1 | sed 's/^/    /' || die "could not provision the guest"
+    step "ARTEX $ARTEX_REF at ${ARTEX_COMMIT:0:12}"
+    guest_run "$G_CHECKOUT" "$ARTEX_REPO" "$ARTEX_REF" "$ARTEX_COMMIT" || die "could not get ARTEX at the pin"
+    push_env >/dev/null
+    step "building the panel, runner, worker and egress-proxy images. The first build takes a while."
+    guest_run "$G_BUILD" "$ARTEX_COMMIT" 2>&1 | sed 's/^/    /' || die "the build failed"
+    close_window
+  fi
+  push_pins
+  info "guest:     Lima instance $NAME (vz), ssh at 127.0.0.1:$SSH_PORT"
+  info "source:    ARTEX $ARTEX_REF (${ARTEX_COMMIT:0:12}), built in the guest"
+  info "allow-list: $(al_count) entries ($CTL network-allow-list)"
+}
+
+# ---- up / down ------------------------------------------------------------------------
+# One ssh connection to the guest carries two things. Outward: the gate, handed to the
+# guest as a unix socket (-R). Inward: this Mac's loopback to ARTEX's two ports (-L).
+# When 8787 or 8788 is taken here (another tunnel, say), the
+# next pair is tried, and state/tunnel.ports says which one is open.
+PORTS="$STATE/tunnel.ports"
+tunnel_alive() { [ -S "$TUNNEL" ] && ssh -o ControlPath="$TUNNEL" -O check tunnel >/dev/null 2>&1; }
+start_tunnel() {
+  tunnel_alive && return 0
+  rm -f "$TUNNEL" "$PORTS"
+  gate_alive || start_gate
+  local web proxy try
+  for try in 0 1 2 3 4 5 6 7; do
+    web=$((WEB_PORT + 2 * try)); proxy=$((PROXY_PORT + 2 * try))
+    port_free "$web" && port_free "$proxy" || continue
+    # sshd leaves the socket of an earlier connection behind, and will not bind over it.
+    gssh "mkdir -p -m 700 \"\$HOME/.artex-gate\" && rm -f $GUEST_GATE_SOCK" </dev/null || return 1
+    if ssh "${GOPTS[@]}" -o ControlMaster=yes -o ControlPath="$TUNNEL" -o ControlPersist=no \
+        -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -f -N \
+        -L "$BIND:$web:127.0.0.1:$WEB_PORT" -L "$BIND:$proxy:127.0.0.1:$PROXY_PORT" \
+        -R "$GUEST_GATE_SOCK:$GATE_SOCK" \
+        "lima-$NAME" 2>/dev/null; then
+      echo "$web $proxy" > "$PORTS"
+      [ "$try" -eq 0 ] || warn "ports $WEB_PORT and $PROXY_PORT are taken on this Mac: ARTEX is on $web and $proxy"
+      return 0
+    fi
+  done
+  warn "could not open the tunnel: ports $WEB_PORT to $((PROXY_PORT + 14)) are taken here, or ssh to the guest failed"
+  return 1
+}
+stop_tunnel() {
+  [ -S "$TUNNEL" ] && ssh -o ControlPath="$TUNNEL" -O exit tunnel >/dev/null 2>&1
+  rm -f "$TUNNEL" "$PORTS"
+}
+tunnel_port() { # tunnel_port web|proxy
+  local web=$WEB_PORT proxy=$PROXY_PORT
+  [ -f "$PORTS" ] && read -r web proxy < "$PORTS"
+  [ "$1" = web ] && echo "$web" || echo "$proxy"
+}
+web_url() { echo "http://$( [ "$BIND" = 0.0.0.0 ] && echo 127.0.0.1 || echo "$BIND"):$(tunnel_port web)"; }
+
+bring_up() {
+  init_state
+  need_tools
+  local built=""
+  if [ "$(vm_state)" != absent ] && load_ssh_port; then
+    [ "$(policy_mode)" != build ] || warn "a build window was left open; closing it"
+    resolve_names
+    write_policy closed
+    start_guest
+    plumb
+    start_tunnel || die "could not open the ssh connection that carries the gate to the guest"
+    built="$(guest_run "$G_STATUS" | value built)"
+  fi
+  if [ "$built" != "$ARTEX_COMMIT" ]; then cmd_setup; fi
+  push_pins
+  local env; env="$(push_env)"
+  step "starting ARTEX"
+  guest_run "$G_UP" 300 "$GATE_NET.1" >/dev/null || die "ARTEX did not come up. See: $CTL logs, and logs --runner"
+  if [ "$env" = changed ]; then
+    # Compose recreates a container whose environment changed; the runner's tasks go with it.
+    guest_run "$G_UP" 300 "$GATE_NET.1" >/dev/null || die "ARTEX did not come back after its environment changed"
+  fi
+  save_llm
+}
+
+# The model of artex.env as a profile the web UI lists. Sets LLM to what cmd_up says of it.
+LLM=""
+save_llm() {
+  local out
+  if ! out="$(guest_run "$G_LLM")"; then
+    warn "the model in artex.env was not saved as an LLM profile; ARTEX still runs tasks on it, and System > LLM lists none"
+    return 0
+  fi
+  local model base
+  model="$(printf '%s\n' "$out" | value model)"; base="$(printf '%s\n' "$out" | value base)"
+  case "$(printf '%s\n' "$out" | value llm)" in
+    saved)
+      guest_run "$G_UP" 300 "$GATE_NET.1" >/dev/null || die "ARTEX did not come back after its model was saved. See: $CTL logs"
+      LLM="$model${base:+ at $base}, from artex.env (System > LLM, profile artex.env)" ;;
+    same) LLM="$model${base:+ at $base} (System > LLM, profile artex.env)" ;;
+    nokey) LLM="${Y}no key${N} for $model in $ENV_FILE: set OPENAI_API_KEY or ANTHROPIC_API_KEY there, then $CTL restart" ;;
+    env) LLM="$model${base:+ at $base}, from the environment only: System > LLM lists no profile for it" ;;
+    *) LLM="${Y}none${N} in $ENV_FILE. Set one there, or in the web UI under System > LLM" ;;
+  esac
+}
+
+cmd_up() {
+  bring_up
+  local token; token="$(guest_run "$G_TOKEN" 2>/dev/null || true)"
+  local status; status="$(guest_run "$G_STATUS")"
+  echo
+  printf '%sARTEX is up.%s  %s\n' "$G" "$N" "$(web_url)"
+  if [ -n "$token" ]; then
+    echo "  first visit: the /setup page asks for this token, then for a password"
+    echo "  setup token: ${B}${token}${N}"
+  else
+    echo "  a password is already set: log in with it"
+  fi
+  echo "  recording proxy: $BIND:$(tunnel_port proxy)"
+  [ -z "$LLM" ] || echo "  model: $LLM"
+  echo "  isolation: ARTEX_SANDBOX=$(printf '%s\n' "$status" | value sandbox), a worker and an egress proxy per task"
+  echo "  boundary: Lima's host agent confined (pid $(ha_pid)); the gate on this Mac is the guest's one way out (pid $(gate_pid))"
+  if [ "$(al_count)" -eq 0 ]; then
+    echo "  allow-list: ${Y}empty${N}. ARTEX reaches nothing, its model included."
+    echo "              $CTL network-allow-list add http://192.168.1.20:4000 llm-gateway"
+  else
+    echo "  allow-list: $(al_count) entries ($CTL network-allow-list list)"
+  fi
+  echo "  logs: $CTL logs -f     what was refused: $CTL logs --denied"
+}
+
+cmd_down() {
+  init_state
+  have limactl || die "Lima is not installed"
+  if [ "$(vm_state)" = running ]; then
+    if gssh true </dev/null 2>/dev/null; then
+      step "stopping ARTEX, its runner and PostgreSQL"
+      guest_run "$G_DOWN" >/dev/null || warn "could not stop them cleanly; shutting the guest down anyway"
+    fi
+    stop_tunnel
+    step "shutting the guest down"
+    limactl stop "$NAME" >> "$LIMA_LOG" 2>&1 || limactl stop -f "$NAME" >> "$LIMA_LOG" 2>&1 || die "the guest did not shut down (limactl list)"
+  fi
+  stop_tunnel
+  stop_gate
+  rm -f "$STARTED"
+  echo "down. Its data is kept on the guest's disk; $CTL up brings it back."
+}
+
+cmd_restart() {
+  init_state
+  need_guest
+  push_env >/dev/null
+  step "restarting ARTEX and its runner"
+  guest_run "$G_RESTART" >/dev/null || die "could not restart ARTEX"
+  guest_run "$G_UP" 300 "$GATE_NET.1" >/dev/null || die "ARTEX did not come back. See: $CTL logs"
+  save_llm
+  echo "restarted"
+  [ -z "$LLM" ] || echo "  model: $LLM"
+}
+
+cmd_status() {
+  init_state
+  have limactl || { echo "lima:      not installed ($CTL up downloads it)"; return 0; }
+  local state; state="$(vm_state)"
+  echo "guest:     Lima instance $NAME, $state"
+  if [ "$state" = running ]; then
+    if ha_confined; then echo "boundary:  Lima's host agent (pid $(ha_pid)) is confined by $PROFILE"
+    else echo "boundary:  ${R}Lima's host agent (pid $(ha_pid)) is NOT confined: the guest's network card is open. Run: $CTL up${N}"; fi
+  fi
+  if gate_alive; then echo "gate:      running (pid $(gate_pid)), $(policy_mode)"
+  else echo "gate:      not running$( [ "$state" = running ] && echo ": the guest reaches nothing ($CTL up)")"; fi
+  echo "allow-list: $(al_count) entries"
+  if [ "$state" = running ] && gssh true </dev/null 2>/dev/null; then
+    local s; s="$(guest_run "$G_STATUS")"
+    local built; built="$(printf '%s\n' "$s" | value built)"
+    echo "relay:     $(printf '%s\n' "$s" | value relay) in the guest; ssh connection $(tunnel_alive && echo open || echo "closed ($CTL open)")"
+    echo "artex:     $ARTEX_REF $( [ "$built" = "$ARTEX_COMMIT" ] && echo "built (${built:0:12})" || echo "not built: $CTL setup")"
+    printf '%s\n' "$s" | sed -n 's/^service=/           /p'
+    echo "           ARTEX_SANDBOX=$(printf '%s\n' "$s" | value sandbox), health $(printf '%s\n' "$s" | value health), task containers $(printf '%s\n' "$s" | value tasks)"
+    echo "           guest disk $(printf '%s\n' "$s" | value disk)"
+    echo "web:       $(web_url) $(tunnel_alive && echo "(tunnel open)" || echo "(no tunnel: $CTL open)")"
+  fi
+}
+
+# What the gate refused. Arguments: lines, follow (yes|no).
+show_denied() {
+  local lines="$1" follow="$2"
+  [ -f "$GATE_LOG" ] || { echo "the gate has refused nothing yet"; return 0; }
+  echo "Where the guest tried to go and was refused (packets or requests, address:port), from $GATE_LOG:"
+  awk '$2 == "deny" { n = 1; if (match($4, /-x[0-9]+$/)) n = substr($4, RSTART + 2) + 0; c[$3] += n }
+    END { for (k in c) printf "%8d  %s\n", c[k], k }' "$GATE_LOG" | sort -rn | head -n 40 \
+    | awk '{ print "  " $0 } END { if (!NR) print "  nothing" }'
+  echo
+  echo "The last of them (cut: a connection ended because its entry was removed):"
+  if [ "$follow" = yes ]; then
+    tail -n 2000 -f "$GATE_LOG" | grep --line-buffered -E ' (deny|cut) '
+  else
+    grep -E ' (deny|cut) ' "$GATE_LOG" | tail -n "$lines" | awk '{ print "  " $0 } END { if (!NR) print "  nothing" }'
+  fi
+}
+
+cmd_logs() {
+  local follow=no lines=40 what=artex task=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -f|--follow) follow=yes ;;
+      -n) shift; lines="${1:?-n needs a number}" ;;
+      --runner) what=artex-runner ;;
+      --db) what=postgres ;;
+      --all) what=all ;;
+      --tasks) what=tasks ;;
+      --egress) what=egress; case "${2:-}" in ""|-*) ;; *) task="$2"; shift ;; esac ;;
+      --worker) what=worker; shift; task="${1:?--worker needs a task id}" ;;
+      --denied) what=denied ;;
+      --gate) what=gate ;;
+      *) die "usage: $CTL logs [-f] [-n lines] [--runner | --db | --all | --tasks | --egress [task] | --worker <task> | --denied | --gate]" ;;
+    esac
+    shift
+  done
+  case "$lines" in *[!0-9]*) die "-n needs a number" ;; esac
+  init_state
+  if [ "$what" = denied ]; then
+    show_denied "$lines" "$follow"
+  elif [ "$what" = gate ]; then
+    # Every connection the gate was asked for: allow, deny, fail (allowed, did not answer), cut.
+    [ -f "$GATE_LOG" ] || { echo "the gate has no log yet"; return 0; }
+    if [ "$follow" = yes ]; then tail -n "$lines" -f "$GATE_LOG"; else tail -n "$lines" "$GATE_LOG"; fi
+  else
+    need_guest
+    if [ "$follow" = yes ] && [ -t 0 ]; then gssh_t "$(remote "$G_COMMON$G_LOGS" "$what" "$lines" yes "$task")"
+    else guest_run "$G_LOGS" "$what" "$lines" "$follow" "$task"; fi
+  fi
+}
+
+cmd_open() {
+  init_state
+  need_guest
+  start_tunnel || exit 1
+  local url; url="$(web_url)"
+  echo "$url"
+  local token; token="$(guest_run "$G_TOKEN" 2>/dev/null || true)"
+  [ -n "$token" ] && echo "setup token: $token"
+  if [ "${1:-}" != "--print" ]; then
+    if have open; then open "$url"; fi
+  fi
+}
+
+cmd_shell() {
+  init_state
+  need_guest
+  if [ $# -eq 0 ]; then
+    gssh_t "cd $APP 2>/dev/null; exec bash -l"
+  elif [ $# -eq 1 ]; then
+    gssh "cd $APP 2>/dev/null; $1"
+  else
+    gssh "cd $APP 2>/dev/null;$(quoted "$@")"
+  fi
+}
+
+# The gate by itself: it keeps running between commands, and belongs to whoever started
+# it. (macOS asks, per app, whether its programs may reach the local network: a gate
+# started from an app that may not cannot reach 10.x or 192.168.x addresses.)
+cmd_gate() {
+  init_state
+  case "${1:-status}" in
+    start)   [ -f "$POLICY" ] || { resolve_names; write_policy closed; }; start_gate; echo "the gate is running (pid $(gate_pid))" ;;
+    stop)    stop_tunnel; stop_gate; echo "the gate is stopped: the guest reaches nothing" ;;
+    restart)
+      stop_tunnel; stop_gate
+      [ -f "$POLICY" ] || { resolve_names; write_policy closed; }
+      start_gate
+      if have limactl && guest_answers; then start_tunnel || true; fi
+      echo "the gate is running (pid $(gate_pid))" ;;
+    status)  if gate_alive; then cat "$GATE_STATUS"; else echo "the gate is not running"; fi ;;
+    *) die "usage: $CTL gate [start | stop | restart | status]" ;;
+  esac
+}
+
+# ---- backup / restore -------------------------------------------------------------------
+# A backup is one file: the database as a dump, ARTEX's data, keys and skills, and
+# beside them this machine's allow-list and artex.env. Nothing in it is a disk image.
+make_backup() { # make_backup <file> <hot|cold>
+  local out="$1" mode="$2" tmp
+  tmp="$(mktemp -d)"
+  step "backing up ($mode)"
+  guest_run "$G_BACKUP" "$mode" "$ARTEX_REF" > "$tmp/artex.tar" || { rm -rf "$tmp"; die "the backup failed in the guest"; }
+  tar -tf "$tmp/artex.tar" >/dev/null 2>&1 || { rm -rf "$tmp"; die "what came back is not a backup"; }
+  cp "$ALLOW_LIST" "$tmp/allow-list"
+  cp "$ENV_FILE" "$tmp/artex.env"
+  {
+    echo "artex-sandbox-ctl=$CTL_VERSION"
+    echo "made_by=$CTL"
+    echo "artex_ref=$ARTEX_REF"
+    echo "artex_commit=$ARTEX_COMMIT"
+    echo "created=$(now)"
+    echo "mode=$mode"
+  } > "$tmp/MANIFEST"
+  mkdir -p "$(dirname "$out")"
+  ( umask 077; COPYFILE_DISABLE=1 tar -C "$tmp" -czf "$out" MANIFEST artex.tar allow-list artex.env )
+  rm -rf "$tmp"
+}
+cmd_backup() {
+  local mode=hot out=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --cold) mode=cold ;;
+      -*) die "usage: $CTL backup [--cold] [file]" ;;
+      *) out="$1" ;;
+    esac
+    shift
+  done
+  init_state
+  need_guest
+  [ -n "$out" ] || out="$BACKUPS/artex-$(now).tgz"
+  make_backup "$out" "$mode"
+  echo "$out ($(du -h "$out" | awk '{print $1}'))"
+  info "it holds ARTEX's keys and whatever artex.env holds: keep it as you would a password."
+}
+cmd_restore() {
+  local file="" adopt=ask
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --allow-list) adopt=yes ;;
+      --no-allow-list) adopt=no ;;
+      -*) die "usage: $CTL restore <file> [--allow-list | --no-allow-list]" ;;
+      *) file="$1" ;;
+    esac
+    shift
+  done
+  [ -n "$file" ] && [ -f "$file" ] || die "usage: $CTL restore <file> [--allow-list | --no-allow-list]"
+  init_state
+  local tmp; tmp="$(mktemp -d)"
+  tar -C "$tmp" -xzf "$file" || { rm -rf "$tmp"; die "could not read $file"; }
+  [ -f "$tmp/artex.tar" ] && [ -f "$tmp/MANIFEST" ] || { rm -rf "$tmp"; die "not a backup of this tool: $file"; }
+  local ref; ref="$(value artex_ref < "$tmp/MANIFEST")"
+  [ "$ref" = "$ARTEX_REF" ] || warn "the backup is of ARTEX ${ref:-?}; this runs $ARTEX_REF. ARTEX migrates its database forward, not back."
+  if [ "$adopt" = ask ]; then
+    if [ "$(al_count)" -eq 0 ]; then adopt=yes; else adopt=no; fi
+  fi
+  if [ "$adopt" = yes ] && [ -f "$tmp/allow-list" ]; then
+    # Only the first four columns of each line, and the fourth only when it is a budget.
+    awk -F'\t' -v OFS='\t' 'NF { print $1, $2, ($3 == "" ? "-" : $3), ($4 ~ /^[0-9]+$/ ? $4 : "-") }' "$tmp/allow-list" > "$ALLOW_LIST"
+    info "allow-list: taken from the backup ($(al_count) entries)"
+  elif [ -f "$tmp/allow-list" ] && ! cmp -s "$tmp/allow-list" "$ALLOW_LIST"; then
+    info "allow-list: this machine's is kept. The backup's differs; --allow-list takes it instead."
+  fi
+  bring_up
+  step "restoring into the guest"
+  local there="/home/$GUEST_USER/.artex-restore.tar"
+  gssh "umask 077; cat > $there" < "$tmp/artex.tar" || { rm -rf "$tmp"; die "could not copy the backup into the guest"; }
+  rm -rf "$tmp"
+  local replaced
+  replaced="$(guest_run "$G_RESTORE" "$there" | value replaced)" || die "the restore failed in the guest"
+  [ -n "$replaced" ] || die "the restore failed in the guest"
+  guest_run "$G_UP" 300 "$GATE_NET.1" >/dev/null || die "restored, but ARTEX did not come back. See: $CTL logs"
+  echo "restored. What was there before is in the guest at $replaced."
+  echo "$(web_url): log in with the password that backup had."
+}
+
+cmd_destroy() {
+  local yes=no backup=yes
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --yes) yes=yes ;;
+      --no-backup) backup=no ;;
+      *) die "usage: $CTL destroy --yes [--no-backup]" ;;
+    esac
+    shift
+  done
+  [ "$yes" = yes ] || die "this deletes the guest with all of ARTEX's data (Lima instance $NAME), the gate and the cached image. Say so with --yes (a backup is taken first when ARTEX is up)."
+  init_state
+  have limactl || die "Lima is not installed"
+  if [ "$backup" = yes ] && guest_answers && [ "$(guest_run "$G_STATUS" | value health)" = 200 ]; then
+    local out="$BACKUPS/artex-before-destroy-$(now).tgz"
+    make_backup "$out" cold
+    info "backup: $out"
+  elif [ "$backup" = yes ] && [ "$(vm_state)" != absent ]; then
+    warn "ARTEX is not up, so no backup was taken. Stop here (Ctrl-C) within 10 seconds to keep what is there."
+    sleep 10
+  fi
+  stop_tunnel
+  if [ "$(vm_state)" != absent ]; then
+    limactl delete -f "$NAME" >> "$LIMA_LOG" 2>&1 || die "could not delete the Lima instance $NAME (see $LIMA_LOG)"
+  fi
+  stop_gate
+  rm -f "$STARTED" "$PROFILE" "$LIMA_YAML" "$SSH_PORT_FILE" "$GATE_PY" "$POLICY" "$GATE_STATUS" "$RESOLVED"
+  rm -rf "$CACHE"
+  echo "destroyed. The allow-list, artex.env, backups and logs in $STATE are kept."
+}
+
+usage() {
+  cat <<EOF
+$CTL $CTL_VERSION: ARTEX $ARTEX_REF, whole, in a Lima guest on this Mac
+
+  $CTL setup [--rebuild]   the gate, the guest, Docker, ARTEX at the pin, its four images
+  $CTL up                  setup if needed, start it, open the tunnel, print the address
+  $CTL down                stop ARTEX, shut the guest down, stop the gate; its data stays
+  $CTL restart             after editing state/artex.env
+  $CTL status
+  $CTL open [--print]      the web UI, at http://$BIND:$WEB_PORT (and :$PROXY_PORT), or the next free pair
+  $CTL token               the setup token, while no password is set
+  $CTL logs [-f] [-n N]    the panel's log
+       --runner | --db | --all          the runner's, PostgreSQL's, all three
+       --tasks                          tasks that have an egress audit, and those running
+       --egress [task]                  a task's egress-proxy audit (the newest task's)
+       --worker <task>                  a task's worker container
+       --denied                         what the gate refused
+       --gate                           every connection the gate was asked for
+  $CTL shell [command...]  a shell in the guest, in ARTEX's checkout
+  $CTL psql                psql on ARTEX's database
+  $CTL backup [--cold] [f] database, data, keys, skills, allow-list: one file
+  $CTL restore <file>      into the guest (made if there is none)
+  $CTL destroy --yes       backup, then remove the guest and the gate
+  $CTL gate [start|stop|restart|status]   the gate by itself
+
+  $CTL network-allow-list list
+  $CTL network-allow-list add <url | host:port> [note]
+  $CTL network-allow-list rm <url | host:port>
+  $CTL network-allow-list budget <url | host:port> <MB | none | default>
+                                     what the guest may send there in an hour
+  $CTL network-allow-list apply      look names up again, hand the gate the list again
+  $CTL network-allow-list show       the policy as the gate has it loaded, with counts and bytes sent
+  $CTL network-allow-list test [url...]   connect from the guest: open or blocked
+
+state: $STATE
+EOF
+}
+
+main() {
+  local cmd="${1:-}"; [ $# -gt 0 ] && shift
+  case "$cmd" in
+    setup)    cmd_setup "$@" ;;
+    up)       cmd_up "$@" ;;
+    down)     cmd_down "$@" ;;
+    restart)  cmd_restart "$@" ;;
+    status)   cmd_status "$@" ;;
+    logs)     cmd_logs "$@" ;;
+    open|view) cmd_open "$@" ;;
+    token)
+      init_state; need_guest
+      local t; t="$(guest_run "$G_TOKEN" 2>/dev/null || true)"
+      [ -n "$t" ] && echo "$t" || { echo "no setup token: a password is already set, or ARTEX is not up" >&2; exit 1; } ;;
+    shell)    cmd_shell "$@" ;;
+    psql)     init_state; need_guest; gssh_t "cd $APP && sudo -n docker compose exec postgres psql -U artex -d artex$(quoted "$@")" ;;
+    backup)   cmd_backup "$@" ;;
+    restore)  cmd_restore "$@" ;;
+    destroy)  cmd_destroy "$@" ;;
+    gate)     cmd_gate "$@" ;;
+    network-allow-list|allow-list|al) cmd_allow_list "$@" ;;
+    version|--version) echo "$CTL $CTL_VERSION (ARTEX $ARTEX_REF, ${ARTEX_COMMIT:0:12})" ;;
+    ""|help|-h|--help) usage ;;
+    *) usage >&2; exit 64 ;;
+  esac
+}
+main "$@"

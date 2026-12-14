@@ -1,0 +1,52 @@
+# Installing
+
+You need an x86_64 machine with KVM, and sudo. These packages:
+
+```sh
+# Debian, Ubuntu
+sudo apt install qemu-system-x86 qemu-utils nftables iproute2 openssh-client curl genisoimage
+# Fedora
+sudo dnf install qemu-system-x86-core qemu-img nftables iproute openssh-clients curl genisoimage
+```
+
+You must be allowed to use `/dev/kvm`. On most systems that means being in the `kvm`
+group: `sudo usermod -aG kvm $USER`, then log in again. `up` says which of these is
+missing.
+
+Install the script into `~/.local/bin`. It is one file, and this needs no git:
+
+```sh
+mkdir -p ~/.local/bin
+curl -fL -o ~/.local/bin/artex-sbx https://github.com/atmos/artex-sbx/releases/latest/download/artex-sbx
+chmod +x ~/.local/bin/artex-sbx
+```
+
+That is the latest release, not whatever `main` holds today. Each release has an
+`artex-sbx.sha256` beside the script. To upgrade, download it again: the state folder
+is somewhere else and is not touched.
+
+`artex-sbx version` says which one you have. From a clone, a symlink works too:
+`ln -s "$PWD/bin/artex-sbx" ~/.local/bin/artex-sbx`. If `~/.local/bin` is not on your
+PATH, add it in your shell's profile.
+
+## Where sudo is asked for
+
+The script runs as you, and asks for sudo at these steps: making
+the tap and loading the rules (`up`, `setup`), every allow-list change while the
+guest is up, `network-allow-list show`, `logs --denied`, and removing the tap and the
+rules (`down`, `destroy`). Each step says `sudo:` before it runs. Nothing is installed
+as root and nothing is left to start at boot.
+
+## Another machine, over ssh
+
+`artex-sbx --host <name> <command>` runs any command on another machine. `<name>` is
+whatever you would give ssh: a host name, `user@host`, or a `Host` from your
+`~/.ssh/config`. You can set `ARTEX_SBX_HOST` instead of typing `--host` each time.
+
+Nothing needs installing there beyond the packages above. On the machine you type on, the script itself is enough: it can be a Mac, where `--host` is the only thing the script does. Each time, the script copies
+itself to `~/.cache/artex-sbx/artex-sbx` on that machine if the copy there differs,
+and runs it. The state folder, the guest and the firewall are all on that machine.
+This machine keeps two ssh control sockets and the tunnel's ports in `state/hosts/`.
+
+Run it from a terminal. If sudo on the far machine needs a password, it asks for it
+there, through ssh.

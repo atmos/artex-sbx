@@ -1,0 +1,29 @@
+name: Release
+
+# Pushing a tag v<version> makes the release that docs/installing.md downloads from:
+# releases/latest/download/artex-sbx. The tag has to be the version the script says.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the script's version
+        run: |
+          said="$(bash bin/artex-sbx version | awk '{ print $2 }')"
+          [ "v$said" = "$GITHUB_REF_NAME" ] || { echo "::error::the tag is $GITHUB_REF_NAME and bin/artex-sbx says $said"; exit 1; }
+      - name: The boundary, loaded and tried
+        run: test/boundary.sh
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp bin/artex-sbx artex-sbx
+          sha256sum artex-sbx > artex-sbx.sha256
+          gh release create "$GITHUB_REF_NAME" artex-sbx artex-sbx.sha256 --title "$GITHUB_REF_NAME" --generate-notes
