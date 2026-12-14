@@ -20,13 +20,13 @@ if [ ! -f /.dockerenv ] || [ -z "${BOUNDARY_HOST:-}" ]; then
     docker run --rm --privileged -e BOUNDARY_HOST="$kind" -v "$here:/repo:ro" ubuntu:24.04 \
       bash /repo/test/boundary.sh || rc=1
   done
-  [ "$rc" -eq 0 ] && echo "=== all three passed" || echo "=== FAILED"
+  [ "$rc" -eq 0 ] && echo "=== all passed" || echo "=== FAILED"
   exit "$rc"
 fi
 
 # ---- in the container -----------------------------------------------------------------
 export DEBIAN_FRONTEND=noninteractive
-apt-get -qq update >/dev/null && apt-get -qq install -y nftables iproute2 iptables netcat-openbsd procps >/dev/null 2>&1 \
+apt-get -qq update >/dev/null && apt-get -qq install -y nftables iproute2 iptables iputils-ping netcat-openbsd procps >/dev/null 2>&1 \
   || { echo "could not install nftables and iproute2 in the container"; exit 9; }
 
 # The script, without its last line, so that its functions can be called one at a time.
@@ -103,7 +103,12 @@ expect blocked 10.9.9.1 8000 "even a listed address cannot open a host service"
 show_denied 20 no | grep -q "10.9.9.1:8000" && ok "host drops are counted" || bad "missing host drop"
 cmd_allow_list rm 10.9.9.1:8000 >/dev/null || exit 9
 expect blocked 9.9.9.9 443 "public, not listed"
-ip netns exec guest ping -c 1 -W 2 10.9.9.9 >/dev/null 2>&1 && bad "ping to an allow-listed host got out" || ok "ping is dropped"
+ip netns exec guest ping -c 1 -W 2 10.9.9.9 >/dev/null
+case $? in
+  0) bad "ping to an allow-listed host got out" ;;
+  1) ok "ping is dropped" ;;
+  *) bad "could not run the ping test" ;;
+esac
 [ "$(from lan "$GUEST_IP" 22)" = blocked ] && ok "the local network cannot open a connection to the guest" || bad "the local network reached the guest"
 timeout 4 bash -c "exec 3<>/dev/tcp/$GUEST_IP/22" 2>/dev/null && ok "this host reaches the guest's ssh port" || bad "this host cannot reach the guest"
 show_denied 20 no | grep -q "9.9.9.9:443" && ok "logs --denied counts the drop" || bad "logs --denied does not show 9.9.9.9:443"

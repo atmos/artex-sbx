@@ -1023,7 +1023,7 @@ cmd_allow_list() {
       # and one address that must fail.
       need_guest
       al_test_ready
-      local targets=() line verdict to bad=0
+      local targets=() line verdict to bad=0 results i=0
       if [ $# -ge 1 ]; then
         for line in "$@"; do parse_endpoint "$line"; targets+=("$EP_HOST:$EP_PORT"); done
       else
@@ -1033,7 +1033,13 @@ cmd_allow_list() {
           al_covers "$to" || { targets+=("$to"); break; }
         done
       fi
+      # Process substitution would discard ssh's exit status. Require one answer
+      # per target in the order G_REACH prints them, even on a successful exit.
+      results="$(guest_run "$G_REACH" "${targets[@]}")" || die "could not run the connection test in the guest"
       while read -r verdict to; do
+        case "$verdict" in open|blocked) ;; *) die "invalid connection test result from the guest" ;; esac
+        [ "$to" = "${targets[$i]:-}" ] || die "unexpected connection test result for $to"
+        i=$((i + 1))
         if [ "$verdict" = open ]; then
           if al_covers "$to"; then printf '%sopen%s     %s\n' "$G" "$N" "$to"
           else printf '%sOPEN%s     %s   %s(not on the allow-list: this should be blocked)%s\n' "$R" "$N" "$to" "$R" "$N"; bad=1; fi
@@ -1041,7 +1047,8 @@ cmd_allow_list() {
           if al_covers "$to"; then printf '%sblocked%s  %s   (on the allow-list: is it up, and can this host reach it?)\n' "$Y" "$N" "$to"; bad=1
           else printf '%sblocked%s  %s\n' "$G" "$N" "$to"; fi
         fi
-      done < <(guest_run "$G_REACH" "${targets[@]}")
+      done <<< "$results"
+      [ "$i" -eq "${#targets[@]}" ] || die "incomplete connection test results from the guest"
       return "$bad"
       ;;
     *)

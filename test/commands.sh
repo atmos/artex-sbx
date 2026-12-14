@@ -36,3 +36,15 @@ expect_failure() {
   [ -e "$workdir/dns-cleanup" ] || die "guest DNS cleanup was skipped"
 )
 echo "ok    setup requires a successful stop and a closed firewall"
+
+(
+  need_guest() { :; }
+  al_test_ready() { :; }
+  guest_run() { return 255; }
+  expect_failure "could not run" cmd_allow_list test 10.9.9.9:4000
+  guest_run() { echo "blocked 10.9.9.9:4000"; }
+  expect_failure "incomplete" cmd_allow_list test 10.9.9.9:4000 10.9.9.9:4001
+  expect_failure "unexpected" cmd_allow_list test 10.9.9.9:4001
+  cmd_allow_list test 10.9.9.9:4000 >/dev/null
+)
+echo "ok    a missing or failed connection test cannot pass"
