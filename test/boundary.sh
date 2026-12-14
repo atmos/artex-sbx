@@ -131,6 +131,11 @@ expect blocked 10.9.9.9 4000 "removed"
 echo "  the build window"
 ( write_policy build; load_rules ) 2>&1 | sed 's/^/      /'
 [ "$(policy_mode)" = build ] && ok "the rules say build" || bad "mode is $(policy_mode)"
+# A failed load leaves the kernel and the file in different modes.
+was="$(window_until)"
+write_policy closed
+cmd_status | grep -q "is loaded (build)" && ok "status reads the live window" || bad "status missed the open window"
+write_policy build "$was"
 expect open    9.9.9.9 443 "public web"
 expect open    1.1.1.1 53 "a build DNS server"
 expect blocked 8.8.8.8 53 "another DNS server"

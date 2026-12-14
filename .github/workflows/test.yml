@@ -18,5 +18,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Syntax
         run: bash -n bin/artex-sbx && shellcheck -S error bin/artex-sbx
+      - name: Command failure handling
+        run: bash test/commands.sh
       - name: The boundary, loaded and tried
         run: test/boundary.sh

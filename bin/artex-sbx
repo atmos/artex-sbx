@@ -1208,8 +1208,11 @@ close_window() {
   trap - EXIT
   drop_sudo
   write_policy closed
-  if root nft -f "$RULES"; then step "the firewall is closed again"
-  else warn "could not load the closed rules: the kernel shuts the window by itself, $BUILD_MINUTES minutes after it opened. Or now: $CTL network-allow-list apply"; fi
+  if ! root nft -f "$RULES"; then
+    guest_run "$G_DNS_CLOSE" >/dev/null 2>&1 || true
+    die "could not close the build window. ARTEX will stay stopped. Run $CTL network-allow-list apply or wait for the kernel timeout before trying again."
+  fi
+  step "the firewall is closed again"
   guest_run "$G_DNS_CLOSE" >/dev/null 2>&1 || true
 }
 
@@ -1240,7 +1243,7 @@ cmd_setup() {
 
   local built; built="$(guest_run "$G_STATUS" | value built)"
   if [ "$rebuild" = yes ] || [ "$built" != "$ARTEX_COMMIT" ]; then
-    guest_run "$G_DOWN" >/dev/null 2>&1 || true
+    guest_run "$G_DOWN" >/dev/null || die "could not stop ARTEX and its tasks. The build window stays closed."
     open_window
     step "the guest's packages and Docker"
     guest_run "$G_PROVISION" 2>&1 | sed 's/^/    /' || die "could not provision the guest"
@@ -1401,9 +1404,12 @@ cmd_status() {
   if [ "$state" = running ]; then echo "guest:     QEMU with KVM, running (pid $(qemu_pid))"
   else echo "guest:     QEMU with KVM, $state"; fi
   if boundary_there; then
-    local rc=0; root_quiet nft list table inet "$NFT_TABLE" >/dev/null 2>&1 || rc=$?
+    # The file is what we asked for. A failed load can leave the previous rules live.
+    local rc=0 window mode=closed
+    window="$(root_quiet nft list set inet "$NFT_TABLE" window 2>/dev/null)" || rc=$?
+    case "$window" in *"\"$TAP\""*) mode=build ;; esac
     case "$rc" in
-      0) echo "boundary:  table inet $NFT_TABLE is loaded ($(policy_mode)); the tap $TAP is the guest's one network card" ;;
+      0) echo "boundary:  table inet $NFT_TABLE is loaded ($mode); the tap $TAP is the guest's one network card" ;;
       2) echo "boundary:  the tap $TAP is up. Whether table inet $NFT_TABLE is loaded only root can ask: $CTL network-allow-list show" ;;
       *) echo "boundary:  ${R}table inet $NFT_TABLE is NOT loaded. The guest's packets are not routed beyond this host, but this host's own ports are open to it. Run: $CTL up${N}" ;;
     esac
