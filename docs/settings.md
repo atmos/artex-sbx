@@ -27,7 +27,7 @@ leave it.
 A model on a private address needs two things: its address on the allow-list, and
 `ARTEX_LLM_PRIVATE_ENDPOINTS=<host>:<port>` in `artex.env`.
 
-**The model also shows in the web UI.** ARTEX v0.7.1 runs tasks on a model set in its
+**The model also shows in the web UI.** ARTEX v0.7.2 runs tasks on a model set in its
 environment, but System > LLM lists only the profiles in its database, so the model
 looks unset there. To fix that, `up` and `restart` save the model from `artex.env` as
 a profile named `artex.env` and print it.

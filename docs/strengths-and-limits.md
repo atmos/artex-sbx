@@ -71,4 +71,4 @@ Limits of running ARTEX this way:
   model gateway at an `http://` address is plain too, key included.
 - **Backups are whole copies.** Each one is made through a second copy in the guest.
 - **The guest's clock is the host's at boot.** No NTP leaves the guest.
-- **Stock v0.7.1, no local patches.**
+- **Stock v0.7.2, no local patches.**

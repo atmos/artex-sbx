@@ -26,7 +26,7 @@ and a Mac that also holds a VPN, dev servers, repos and keys.
    a word. Six are dark (BLOCKED, NOT SHARED, SEPARATE). Two are lit and say OPEN:
    your LiteLLM gateway, and the target you are testing. One row is titled "Isolated Docker".
 4. "Where the separation stops": two lines only.
-5. Footer: the repository link, and "ARTEX is BaaRai/ARTEX, v0.7.1, unmodified."
+5. Footer: the repository link, and "ARTEX is BaaRai/ARTEX, v0.7.2, unmodified."
 
 Every claim comes from `README.md`, except two that come from the script: no folder
 of the Mac is shared into the guest (`mounts: []`), and hosts behind a VPN are blocked

@@ -1,6 +1,6 @@
 # artex-sbx
 
-One bash script that runs [ARTEX](https://github.com/BaaRai/ARTEX) v0.7.1 in a virtual
+One bash script that runs [ARTEX](https://github.com/BaaRai/ARTEX) v0.7.2 in a virtual
 machine on a Linux host. It does three things for you:
 
 - It lets the machine reach only the addresses on an allow-list you keep. The host's
