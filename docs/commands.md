@@ -128,9 +128,7 @@ guest and applies them after restoring the data. On a new machine, copy
 is down, run `up` first. To delete the guest without taking a backup, use
 `destroy --yes --no-backup`.
 
-**Moving to another machine.** Install the script there and `restore` the file. A
-backup made by the archived Mac version has the same format, though restoring one has
-not been tried.
+**Moving to another machine.** Install the script there and `restore` the file.
 Loading a backup into a plain ARTEX install, without this script, should be possible
 by hand, since it is a `pg_dump` and a tar. That has not been tried.
 

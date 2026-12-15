@@ -1,6 +1,6 @@
 # Why there is no Mac version
 
-The Mac version was built first, and it worked: [What was tested](../archive/mac/docs/what-was-tested.md)
+The Mac version was built first, and it worked: [What was tested](what-was-tested.md)
 is a record of it. It is being retired anyway. From here on this project runs on a
 Linux host only.
 
@@ -111,7 +111,7 @@ because it is one.
 
 ## Where the Mac version is
 
-In [archive/mac](../archive/mac/README.md), as it was when work on it stopped: the
+In [archive/mac](../README.md), as it was when work on it stopped: the
 script, its documents and its two animated scenes. It is not maintained. How it worked
-is in [How it works](../archive/mac/docs/how-it-works.md), and its limits are in
-[Strengths and limits](../archive/mac/docs/strengths-and-limits.md).
+is in [How it works](how-it-works.md), and its limits are in
+[Strengths and limits](strengths-and-limits.md).

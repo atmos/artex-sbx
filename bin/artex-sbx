@@ -14,8 +14,8 @@
 # The pieces that run in the guest are the G_* texts below: each is sent whole to
 # bash there.
 #
-# `--host <name>` runs any command on another machine over ssh. That part also runs
-# on a Mac, under its bash 3.2, so the whole file is kept to what bash 3.2 reads.
+# `--host <name>` runs any command on another machine over ssh. Keep the whole
+# file readable by Bash 3.2 so older clients can use it.
 set -euo pipefail
 
 CTL_VERSION="0.2.0"
@@ -1567,8 +1567,8 @@ cmd_shell() {
 # ---- backup / restore -------------------------------------------------------------------
 # A backup is one file: the database as a dump, ARTEX's data, keys and skills, and
 # beside them this machine's allow-list and artex.env. Nothing in it is a disk image.
-# Its MANIFEST says which format it is. A file with no format line is format 1 (the
-# archived Mac version wrote those). A later format is refused, not guessed at.
+# Its MANIFEST says which format it is. Older backups without a format line use
+# format 1. Reject unknown formats.
 BACKUP_FORMAT=1
 make_backup() ( # make_backup <file> <hot|cold>
   local out="$1" mode="$2" tmp partial=""
@@ -1716,8 +1716,7 @@ cmd_destroy() {
 # there when the copy there differs, and run over ssh: both ends are the same version,
 # and nothing has to be installed there first. The web UI comes back through an ssh
 # tunnel to this machine's loopback. <name> is whatever ssh accepts; what this machine
-# keeps for it (two control sockets and the tunnel's ports) is in state/hosts/. This
-# is the one part that also runs where the rest does not: on a Mac, say.
+# keeps for it (two control sockets and the tunnel's ports) is in state/hosts/.
 host_tunnel_alive() { [ -S "$1" ] && ssh -o ControlPath="$1" -O check tunnel >/dev/null 2>&1; }
 via_host() {
   local host="${1:-}"; [ $# -gt 0 ] && shift
@@ -1856,7 +1855,7 @@ $CTL $CTL_VERSION: ARTEX $ARTEX_REF, whole, in a QEMU guest on a Linux host
   $CTL network-allow-list test [url...]   connect from the guest: open or blocked
 
   $CTL --host <name> <command>       the same command on another Linux machine, over ssh
-                                     (or set ARTEX_SBX_HOST). This much also works from a Mac.
+                                     (or set ARTEX_SBX_HOST)
 
 state: $STATE
 EOF

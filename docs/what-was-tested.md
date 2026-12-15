@@ -24,16 +24,16 @@ this script, and ARTEX has not been started by it. What has been run, in Decembe
 - **Command failures.** [`bash test/commands.sh`](../test/commands.sh) runs with
   temporary state and stand-ins for the guest, sudo, Docker and ssh. It checks
   build failures, incomplete connection tests, cold backup ordering, allow-list
-  imports, deletion without a backup and remote restore cleanup. It ran under
-  macOS Bash 3.2 and Ubuntu 24.04.
+  imports, deletion without a backup and remote restore cleanup. It ran with
+  Bash 3.2 and on Ubuntu 24.04.
 - **Backup and restore with PostgreSQL 16.** [`bash test/restore.sh`](../test/restore.sh)
   uses the guest scripts in a disposable container with sample files and a real
   database. It checks a round trip and reads the recovery copy back. It also
   checks that corrupt archives and failed dumps, file moves and database swaps
   leave the original rows and files intact. It substitutes local commands for
   Compose and sudo.
-- **The guest's first boot, under emulation.** The same script with QEMU's `accel=kvm`
-  swapped for `tcg`, in a container on a Mac: the pinned image and its checksum, the
+- **The guest's first boot, under emulation.** The script ran in a container with
+  QEMU's `accel=kvm` swapped for `tcg`. The run covered the pinned image and its checksum, the
   disk, the seed, cloud-init, the fixed address, ssh with the key and the host key
   made beforehand, the guest's resolver and Docker settings, the tunnel, `status`,
   `network-allow-list test`, the build window from inside the guest, the guest's packages and Docker
@@ -48,7 +48,3 @@ The [test workflow](../.github/workflows/test.yml) runs all three scripts.
 KVM, interactive sudo, the full image build, ARTEX startup, the model profile,
 backup and restore of a live ARTEX stack, firewalld and a real `--host` ssh tunnel
 remain untested.
-
-The archived Mac version was run for real, with a model and two agent tasks. Its
-record is in [the archive](../archive/mac/docs/what-was-tested.md). None of it carries
-over: the boundary here is a different mechanism.

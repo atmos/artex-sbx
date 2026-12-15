@@ -20,9 +20,6 @@ build, and ARTEX itself, have not been run under it.
 [What was tested](docs/what-was-tested.md) has the list. Expect the first real run to
 find things.
 
-There is no Mac version: [here is why](docs/why-no-mac.md). The one that existed is
-[archived as it was](archive/mac/README.md). It worked, and it is not maintained.
-
 ## Getting started
 
 On an x86_64 Linux machine with KVM and sudo, [install the script](docs/installing.md),
@@ -50,8 +47,7 @@ the task that uses it.
 ### From another machine
 
 `--host` takes any name ssh accepts, runs the command on that Linux machine and brings
-the web UI back to the loopback of the machine you typed on. This much works from a
-Mac too:
+the web UI back to the loopback of the machine you typed on.
 
 ```sh
 artex-sbx --host linux-box up
@@ -84,4 +80,3 @@ and [a target and a task](https://atmos.org/artex-sbx/motion/target-linux.html).
 - [What it installs](docs/what-it-installs.md)
 - [Strengths and limits](docs/strengths-and-limits.md)
 - [What was tested](docs/what-was-tested.md)
-- [Why there is no Mac version](docs/why-no-mac.md)

@@ -1,7 +1,7 @@
 # artex-sandbox-ctl on a Mac (archived)
 
 This is the Mac version, kept as it was when work on it stopped. It is not maintained.
-The project runs on a Linux host only now: [Why there is no Mac version](../../docs/why-no-mac.md).
+The project runs on a Linux host only now. [Why there is no Mac version](docs/why-no-mac.md).
 
 - The script is `bin/artex-sandbox-ctl` in this folder. It was last at the top of the
   repository, as `bin/artex-sandbox-ctl`, at commit `172295a`.

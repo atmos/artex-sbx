@@ -52,10 +52,11 @@ as root and nothing is left to start at boot.
 whatever you would give ssh: a host name, `user@host`, or a `Host` from your
 `~/.ssh/config`. You can set `ARTEX_SBX_HOST` instead of typing `--host` each time.
 
-Nothing needs installing there beyond the packages above. On the machine you type on, the script itself is enough: it can be a Mac, where `--host` is the only thing the script does. Each time, the script copies
-itself to `~/.cache/artex-sbx/artex-sbx` on that machine if the copy there differs,
-and runs it. The state folder, the guest and the firewall are all on that machine.
-This machine keeps two ssh control sockets and the tunnel's ports in `state/hosts/`.
+Install the packages above on the remote Linux host. On your local machine, you
+only need the script and ssh. Each time you run a command, the script updates
+`~/.cache/artex-sbx/artex-sbx` on the remote host if the copy there differs,
+then runs it. The state folder, the guest and the firewall are on the remote host.
+Your local machine keeps two ssh control sockets and the tunnel's ports in `state/hosts/`.
 
 Run it from a terminal. If sudo on the far machine needs a password, it asks for it
 there, through ssh.
