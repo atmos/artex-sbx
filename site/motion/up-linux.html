@@ -4,123 +4,29 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>First up on Linux, animated</title>
-<meta name="claude:search" content="An animated architecture diagram of how the first run of artex-sbx up would go on a Linux host. A terminal on top prints the output while the diagram below builds the host, the state folder, the nftables firewall, the tap and the QEMU guest, with a camera that moves in on each part as it acts and packets that get through or are dropped by the kernel. Play, pause, step by chapter or scrub. Dark violet motion graphic, explainer, data-flow and containment walkthrough, design proposal.">
+<meta name="description" content="Follow the first artex-sbx up from the state folder to a running guest on a Linux host.">
 <meta name="color-scheme" content="dark">
-<style>
-/* Layout idea: caption, wide diagram with a moving camera, transport, then the console below. Flat colour, thin rules. */
-:root{
-  color-scheme:dark;
-  --ground:#150b1f; --deep:#0d0614; --rule:#45305a; --text:#efe7f5; --muted:#b3a3c4;
-  --violet:#a45cff; --green:#6fe04a; --gold:#f2c230; --lilac:#f4ecfa; --stop:#ff5a6e;
-  --sans:"Helvetica Neue",Helvetica,Arial,sans-serif;
-  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
-}
-*,*::before,*::after{box-sizing:border-box}
-html,body{margin:0}
-body{background:var(--ground);color:var(--text);font-family:var(--sans);line-height:1.45}
-:focus-visible{outline:2px solid var(--green);outline-offset:3px}
-.page{max-width:1320px;margin:0 auto;padding:18px 20px 36px;display:flex;flex-direction:column;gap:12px}
-.lbl{font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:500;color:var(--muted)}
-
-.cap{display:flex;flex-direction:column;gap:4px;min-height:104px}
-.cap h1{margin:0;font-size:clamp(22px,3vw,34px);line-height:1.08;letter-spacing:-.02em;font-weight:700;text-wrap:balance}
-.cap p{margin:0;font-size:15.5px;color:var(--muted);max-width:105ch}
-
-.term{height:200px;overflow:auto;background:var(--deep);border:1px solid var(--rule);padding:10px 14px;
-  font:12.5px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;scrollbar-width:thin}
-.term div{display:none}
-.term div.on{display:block}
-.term b{font-weight:700;color:var(--lilac)}
-.term .cmd{color:var(--gold)}
-.term .g{color:var(--green);font-weight:700}
-.term .y{color:var(--gold)}
-.term .old{color:var(--muted)}
-.term .cur{display:inline-block;width:.6em;height:1.05em;background:var(--muted);vertical-align:text-bottom}
-.diawrap{min-width:0;overflow-x:auto;border:1px solid var(--rule)}
-svg{display:block;width:100%;height:auto}
-
-.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.bar button{font:500 13px var(--sans);color:var(--text);background:none;border:1px solid var(--rule);padding:7px 12px;cursor:pointer;min-width:40px}
-.bar button:hover{border-color:var(--green);color:var(--green)}
-.bar button.main{background:var(--green);border-color:var(--green);color:#10200a;font-weight:700;min-width:76px}
-.bar button.main:hover{color:#10200a}
-.bar input[type=range]{flex:1;min-width:160px;accent-color:var(--green)}
-.bar .time{font:12px var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
-.note{font-size:13px;color:var(--muted);border-top:1px solid var(--rule);padding-top:10px;margin:0;max-width:105ch}
-
-.crumbs{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:13px}
-.crumbs a{color:var(--muted)}
-.crumbs a:hover{color:var(--green)}
-.crumbs .here{color:var(--text)}
-
-/* diagram */
-svg text{font-family:var(--sans);fill:var(--text)}
-.t-lbl{font-size:10.5px;font-weight:600;letter-spacing:.13em;fill:var(--muted)}
-.t-ttl{font-size:12.5px;font-weight:700;letter-spacing:.07em}
-.t-mono,.t-mono text{font-family:var(--mono);font-size:11.5px}
-svg .t-tiny,svg .t-tiny text{font-family:var(--mono);font-size:5.5px;fill:var(--muted)}
-svg .t-dim{fill:var(--muted)}
-svg .t-ok{fill:var(--green)}
-svg .t-gold{fill:var(--gold)}
-svg .t-stop{fill:var(--stop)}
-.box{fill:var(--ground);stroke:var(--rule);stroke-width:1}
-.card{fill:var(--deep);stroke:var(--rule);stroke-width:1}
-.wire{fill:none;stroke:var(--rule);stroke-width:1.5;transition:stroke .4s}
-.wire.lit{stroke:var(--text)}
-.wire.open{stroke:var(--green)}
-.wire.dash{stroke:var(--gold);stroke-dasharray:3 4}
-.n{opacity:0;transition:opacity .45s}
-.n.on{opacity:1}
-.f{transition:opacity .6s}
-.f.dim{opacity:.22}
-.frame{fill:var(--deep);stroke:var(--violet);stroke-width:1.5}
-#gatebox{stroke:var(--text)}
-#seat{fill:none;stroke:var(--green);stroke-width:1;stroke-dasharray:2 4}
-.outnode .box{transition:stroke .4s}
-.outnode.open .box{stroke:var(--green)}
-.ctr .box{fill:var(--deep);stroke:var(--green);transition:stroke .4s}
-.ctr .dot{fill:var(--green);transition:fill .4s}
-.ctr .in{transition:opacity .4s}
-.ctr.down .box{stroke:var(--rule);stroke-dasharray:3 3}
-.ctr.down .dot{fill:var(--rule)}
-.ctr.down .in{opacity:.4}
-.wire.dl{stroke:var(--lilac);stroke-dasharray:3 5;opacity:.7}
-.wire.build{stroke:var(--gold)}
-.pk.dl{fill:var(--lilac)}
-.frame.made{stroke-dasharray:6 5}
-#gatebox.build{stroke:var(--gold)}
-.ghost{fill:none;stroke:var(--rule);stroke-dasharray:4 4}
-.pk{fill:var(--green)}
-.pk.try{fill:var(--ground);stroke:var(--muted);stroke-width:1.5}
-.xx{stroke:var(--stop);stroke-width:2.5;fill:none}
-.block{stroke:var(--stop);stroke-width:3}
-.tok rect{fill:var(--ground);stroke:var(--gold);stroke-width:.8}
-.tok text{font-family:var(--mono);font-size:7px;fill:var(--gold)}
-
-.ctr .t-ttl{letter-spacing:0}
-@media (max-width:640px){.cap{min-height:150px}}
-@media (prefers-reduced-motion:reduce){.n,.f,.wire,.ctr .box,.ctr .dot,.ctr .in{transition:none}}
-</style>
+<link rel="stylesheet" href="player.css">
 </head>
 <body>
-<div class="page">
+<main class="page">
   <nav class="crumbs" aria-label="Site">
     <a href="../">← artex-sbx</a>
-    <a href="allow-list-linux.html">Next scene: the allow-list and a restart</a>
+    <a href="allow-list-linux.html">The allow-list and a restart →</a>
   </nav>
   <div class="cap" aria-live="polite">
-    <span class="lbl" id="capn">Linux, scene 1: the first up</span>
-    <h1 id="caph">Run it.</h1>
+    <span class="lbl" id="capn"><span id="step"></span>Linux 01 · The first up</span>
+    <h1 id="caph">Start the sandbox.</h1>
     <p id="capp"></p>
   </div>
 
   <div class="diawrap">
   <svg id="dia" viewBox="0 0 1200 470" role="img" aria-label="Architecture diagram: this Linux host, the state folder, the kernel's firewall, the tap, the guest and what is outside">
     <!-- outside -->
-    <text class="t-lbl" x="1010" y="36">OUTSIDE THIS HOST</text>
+    <text class="t-lbl f" data-f="outside" x="1010" y="36">OUTSIDE THIS HOST</text>
     <g class="f" data-f="trunk"><g class="n" data-on="8.6-">
       <polyline class="wire" points="990,80 990,280"/>
-      <polyline class="wire" points="990,80 1010,80" data-cls="build:24.2-36"/>
+      <polyline class="wire" points="990,80 1010,80" data-cls="build:24-36"/>
       <polyline class="wire" points="990,185 1010,185"/>
       <polyline class="wire" points="990,280 1010,280"/>
     </g></g>
@@ -142,8 +48,16 @@ svg .t-stop{fill:var(--stop)}
     </g>
 
     <!-- the host -->
-    <rect class="box" x="20" y="20" width="950" height="430" style="stroke:var(--muted)"/>
-    <text class="t-lbl" x="34" y="42">THIS LINUX HOST</text>
+    <g class="f" data-f="host-frame">
+      <rect class="box boundary" x="20" y="20" width="950" height="430"/>
+      <text class="t-lbl" x="34" y="42">THIS LINUX HOST</text>
+    </g>
+
+    <g class="f" data-f="start"><g class="n" data-on="0-3.2">
+      <rect class="card" x="363" y="183" width="264" height="74"/>
+      <text class="t-lbl" x="381" y="208">LINUX HOST</text>
+      <text class="t-mono" x="381" y="236" style="font-size:16px"><tspan class="t-gold">$ </tspan>artex-sbx up</text>
+    </g></g>
 
     <!-- the host's own download -->
     <g class="f" data-f="dl"><g class="n" data-on="10.4-12.9">
@@ -177,12 +91,12 @@ svg .t-stop{fill:var(--stop)}
       <text class="t-tiny" x="62" y="195"># ARTEX_LLM_MODEL=my-model</text>
       <text class="t-tiny" x="62" y="203"># OPENAI_API_KEY=</text>
     </g></g>
-    <g class="f" data-f="f-pol"><g class="n" data-on="5.8-">
+    <g class="f" data-f="f-pol"><g class="n" data-on="5.5-">
       <rect class="card" x="52" y="221" width="226" height="48"/>
       <text class="t-mono" x="62" y="238">guest.nft</text>
       <text class="t-tiny" x="62" y="249" style="fill:var(--text)">table inet artex_sandbox   set allowed { }</text>
       <text class="t-tiny" x="62" y="257" style="fill:var(--text)">iifname "artex0" ip daddr . tcp dport @allowed accept; else drop</text>
-      <text class="t-tiny n" data-on="24.2-36" x="62" y="265" style="fill:var(--gold)">window { "artex0" timeout 90m }   dns 1.1.1.1 9.9.9.9</text>
+      <text class="t-tiny n" data-on="24-36" x="62" y="265" style="fill:var(--gold)">window { "artex0" timeout 90m }   dns 1.1.1.1 9.9.9.9</text>
     </g></g>
     <g class="f" data-f="polwire"><g class="n" data-on="8.0-">
       <polyline class="wire" points="290,72 790,72"/>
@@ -198,19 +112,11 @@ svg .t-stop{fill:var(--stop)}
       <text class="t-mono t-dim" x="258" y="322">ssh -L</text>
     </g></g>
 
-    <!-- legend -->
-    <g class="f" data-f="legend">
-      <circle class="pk" cx="46" cy="386" r="5"/><text class="t-mono t-dim" x="62" y="390">let through</text>
-      <circle class="pk dl" cx="46" cy="404" r="5"/><text class="t-mono t-dim" x="62" y="408">fetched by the host itself</text>
-      <circle class="pk try" cx="46" cy="422" r="5"/><text class="t-mono t-dim" x="62" y="426">an attempt from the guest</text>
-      <path class="xx" d="M41,435 l10,10 M51,435 l-10,10"/><text class="t-mono t-dim" x="62" y="444">dropped by the host's kernel</text>
-    </g>
-
     <!-- guest -->
-    <g class="f" data-f="guest"><g class="n" data-on="13-">
+    <g class="f" data-f="guest"><g class="n" data-on="12.8-">
       <rect class="frame" x="330" y="90" width="370" height="340" data-cls="made:0-15.6"/>
       <text class="t-ttl" x="345" y="112">THE GUEST</text>
-      <text class="t-mono t-dim n" data-on="13-15.6" x="430" y="112">made, not started</text>
+      <text class="t-mono t-dim n" data-on="12.8-15.6" x="430" y="112">made, not started</text>
       <text class="t-mono t-dim n" data-on="15.6-" x="430" y="112">QEMU + KVM · own kernel, no mounts</text>
     </g></g>
     <g class="f" data-f="docker"><g class="n" data-on="27.5-">
@@ -220,9 +126,9 @@ svg .t-stop{fill:var(--stop)}
     <g class="f" data-f="env"><g class="n" data-on="29-">
       <rect class="card" x="345" y="125" width="105" height="40"/>
       <text class="t-mono" x="355" y="142">ARTEX's .env</text>
-      <text class="t-tiny" x="355" y="155" style="fill:var(--gold)">copied from artex.env: no model</text>
+      <text class="t-tiny" x="355" y="155" style="fill:var(--gold)">no model set</text>
     </g></g>
-    <g class="f" data-f="artex"><g class="n" data-on="31-">
+    <g class="f" data-f="artex"><g class="n" data-on="29.5-">
       <polyline class="wire" points="465,195 465,140 580,140"/>
       <g class="ctr" data-cls="down:0-40.4">
         <rect class="box" x="360" y="195" width="110" height="56"/>
@@ -231,7 +137,7 @@ svg .t-stop{fill:var(--stop)}
         <text class="t-mono t-dim" x="370" y="237">:8787 :8788</text></g>
       </g>
     </g></g>
-    <g class="f" data-f="runner"><g class="n" data-on="32-">
+    <g class="f" data-f="runner"><g class="n" data-on="30.3-">
       <g class="ctr" data-cls="down:0-40.0">
         <rect class="box" x="480" y="195" width="110" height="56"/>
         <circle class="dot" cx="578" cy="207" r="4"/>
@@ -239,7 +145,7 @@ svg .t-stop{fill:var(--stop)}
         <text class="t-mono t-dim" x="490" y="237">starts tasks</text></g>
       </g>
     </g></g>
-    <g class="f" data-f="pg"><g class="n" data-on="33-">
+    <g class="f" data-f="pg"><g class="n" data-on="31-">
       <g class="ctr" data-cls="down:0-39.6">
         <rect class="box" x="360" y="265" width="110" height="56"/>
         <circle class="dot" cx="458" cy="277" r="4"/>
@@ -247,35 +153,36 @@ svg .t-stop{fill:var(--stop)}
         <text class="t-mono t-dim" x="370" y="307">ARTEX's data</text></g>
       </g>
     </g></g>
-    <g class="f" data-f="task"><g class="n" data-on="34-">
+    <g class="f" data-f="task"><g class="n" data-on="31.6-">
       <rect class="ghost" x="360" y="335" width="230" height="56"/>
       <text class="t-lbl" x="370" y="354">PER TASK</text>
       <text class="t-mono t-dim" x="370" y="372">worker + egress proxy</text>
       <text class="t-tiny" x="370" y="383">images built. None running: there is no task yet.</text>
     </g></g>
     <g class="f" data-f="eth"><g class="n" data-on="16.2-">
-      <polyline class="wire" points="690,140 700,140" data-cls="build:24.2-36"/>
-      <rect class="box" x="580" y="125" width="110" height="30"/>
-      <text class="t-mono" x="635" y="140" text-anchor="middle">eth0</text>
-      <text class="t-tiny" x="635" y="150" text-anchor="middle">192.168.161.1 · the only card</text>
+      <polyline class="wire" points="690,140 700,140" data-cls="build:24-36"/>
+      <rect class="box" x="580" y="119" width="110" height="42"/>
+      <text class="t-mono" x="635" y="133" text-anchor="middle">eth0</text>
+      <text class="t-tiny" x="635" y="155" text-anchor="middle">192.168.161.1 · the only card</text>
     </g></g>
     <g class="f" data-f="tap"><g class="n" data-on="8.6-">
-      <polyline class="wire" points="700,140 790,140" data-cls="build:24.2-36"/>
+      <polyline class="wire" points="700,140 790,140" data-cls="build:24-36"/>
       <text class="t-mono t-dim" x="708" y="132">tap artex0</text>
     </g></g>
 
     <!-- the firewall -->
-    <g class="f" data-f="gate"><g class="n" data-on="8.6-">
-      <polyline class="wire" points="950,140 990,140" data-cls="build:24.2-36"/>
-      <rect class="box" id="gatebox" x="790" y="60" width="160" height="110" data-cls="build:24.2-36"/>
+    <g class="f" data-f="gate"><g class="n" data-on="7.6-">
+      <polyline class="wire" points="950,140 990,140" data-cls="build:24-36"/>
+      <rect class="box" id="gatebox" x="790" y="60" width="160" height="110" data-cls="build:24-36"/>
       <text class="t-ttl" x="802" y="84">THE FIREWALL</text>
       <text class="t-mono t-dim" x="802" y="102">nftables · kernel</text>
-      <text class="t-mono t-ok n" data-on="8.6-24.2 36-" x="802" y="120">closed · 0 entries</text>
-      <text class="t-mono t-gold n" data-on="24.2-36" x="802" y="120">BUILD WINDOW OPEN</text>
-      <text class="t-tiny n" data-on="8.6-24.2 36-" x="802" y="158">table inet artex_sandbox</text>
-      <text class="t-tiny n" data-on="8.6-24.2 36-" x="802" y="165">set allowed { }</text>
-      <text class="t-tiny n" data-on="24.2-36" x="802" y="158" style="fill:var(--gold)">public addresses, TCP 80 and 443</text>
-      <text class="t-tiny n" data-on="24.2-36" x="802" y="165" style="fill:var(--gold)">DNS at 1.1.1.1 9.9.9.9 · the kernel ends it at 90m</text>
+      <text class="t-mono t-gold n" data-on="7.6-8.6" x="802" y="120">loading rules…</text>
+      <text class="t-mono t-dim n" data-on="8.6-24 36-" x="802" y="120">0 allowed entries</text>
+      <text class="t-mono t-gold n" data-on="24-36" x="802" y="120">BUILD WINDOW OPEN</text>
+      <text class="t-tiny n" data-on="8.6-24 36-" x="802" y="158">table inet artex_sandbox</text>
+      <text class="t-tiny n" data-on="8.6-24 36-" x="802" y="165">set allowed { }</text>
+      <text class="t-tiny n" data-on="24-36" x="802" y="158" style="fill:var(--gold)">public addresses, TCP 80 and 443</text>
+      <text class="t-tiny n" data-on="24-36" x="802" y="165" style="fill:var(--gold)">DNS 1.1.1.1 9.9.9.9 · 90 min max</text>
     </g></g>
 
     <!-- the host itself -->
@@ -285,78 +192,59 @@ svg .t-stop{fill:var(--stop)}
       <rect class="box" x="790" y="300" width="160" height="80"/>
       <text class="t-ttl" x="802" y="322">THE HOST ITSELF</text>
       <text class="t-mono t-dim" x="802" y="340">sshd, Docker, …</text>
-      <text class="t-mono t-ok" x="802" y="358">shut to the guest</text>
+      <text class="t-mono t-stop" x="802" y="358">shut to the guest</text>
       <text class="t-tiny" x="802" y="371">input chain: iifname "artex0" drop</text>
     </g></g>
 
-    <!-- notes that come and go -->
-    <g class="t-mono">
-      <text class="t-stop n" data-on="19.9-22" x="706" y="192">1.1.1.1:443 dropped</text>
-      <text class="t-stop n" data-on="33.2-35.8" x="706" y="192">192.168.1.20:4000 dropped</text>
-      <text class="t-stop n" data-on="37.4-39.4" x="706" y="192">pypi.org:443 dropped</text>
-      <text class="t-stop n" data-on="48-" x="706" y="192">any address: dropped</text>
+    <g aria-hidden="true">
+      <path id="corners" class="corners"/>
+      <polyline id="route" class="route"/>
+      <path id="end-mark"/>
+      <g id="packet">
+        <circle class="halo" r="9"/>
+        <circle class="packet" r="4.5"/>
+      </g>
     </g>
-
-    <g id="pks"></g>
   </svg>
-  </div>
-
   <div class="bar">
     <button class="main" id="play" type="button">Pause</button>
-    <button id="prev" type="button" aria-label="Previous step">‹</button>
-    <button id="next" type="button" aria-label="Next step">›</button>
+    <button id="prev" type="button" aria-label="Previous step"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3V17M16 4L8 10L16 16Z"/></svg></button>
+    <button id="next" type="button" aria-label="Next step"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15 3V17M4 4L12 10L4 16Z"/></svg></button>
     <input id="scrub" type="range" min="0" max="54" step="0.05" value="0" aria-label="Position in the scene">
     <span class="time" id="time">0:00 / 0:54</span>
     <button id="speed" type="button" aria-label="Playback speed">1×</button>
   </div>
+  </div>
   <div class="term" id="term" aria-label="Terminal output"></div>
-  <p class="note">The script is written and has not yet been run on a Linux host: the terminal text is what it is written to print, and the process id is an example. Time is compressed: the first build takes many minutes. The small print inside a file or a box is sized to be read when the camera moves in. Space plays and pauses, the arrow keys step.</p>
-</div>
+  <p class="note">Focus follows the current step. Overview keeps the whole diagram in view. Press Space to play or pause and use the arrow keys to step through the scene.</p>
+  <p class="note">This walkthrough shows expected output. The script has yet to run end to end on a Linux host with KVM. The first build takes many minutes. Time is compressed here and the process ID is an example.</p>
+</main>
 
+<script src="player.js"></script>
 <script>
-(function(){
 "use strict";
-var DUR = 54, VW = 1200, VH = 470;
-var SF = "~/.local/state/artex-sbx";
+const SF = "~/.local/state/artex-sbx";
 
-/* ---- caption, and which parts are in focus (null: all of them) ---- */
-var CH = [
-  [0,   "Run it.", "The script is installed. Nothing else exists yet: no guest, no firewall rules, no files.", null],
-  [3.2, "A folder for its state.", "It makes one folder outside the checkout, with an empty allow-list and artex.env for the model.", ["folder","f-allow","f-env"]],
-  [5.5, "The rules are written first.", "Before anything runs, the script writes the firewall rules from the allow-list. The allow-list is empty, so the set of allowed addresses is empty.", ["folder","f-allow","f-pol"]],
-  [7.6, "The kernel takes them.", "With sudo, the script makes one tap device and loads the rules. Whatever arrives on that tap is dropped unless its address and port are in the set.", ["folder","f-pol","polwire","gate","tap","trunk"]],
-  [10.4,"The host fetches the guest's disk.", "A pinned Ubuntu image, downloaded by the host itself. The guest does not exist yet.", ["folder","web","dl"]],
-  [12.8,"A guest is made.", "A virtual machine with its own kernel and disk. No folder of the host is mounted in it.", ["guest","folder"]],
-  [15,  "The guest starts on the tap.", "QEMU runs it as you, with KVM. Its one network card is the tap, so every packet the guest sends arrives at the host's kernel and nowhere else.", ["guest","eth","tap","gate"]],
-  [18.5,"It reaches nothing, the host included.", "The forward chain drops what the guest sends outward. The input chain drops what it sends at the host itself.", ["guest","eth","tap","gate","host"]],
-  [24,  "The build window opens.", "Building ARTEX needs the public web. One set element opens public addresses on ports 80 and 443, and the kernel removes it after 90 minutes whether the script is running or not.", ["guest","eth","tap","gate","trunk","web","folder","f-pol"]],
-  [29.5,"ARTEX is built in the guest.", "The panel, runner, worker and egress-proxy images, from ARTEX v0.7.1 at its pinned commit.", ["guest","docker","env","artex","runner","pg","task","eth","tap","gate","trunk","web"]],
-  [32.4,"The LAN stays shut.", "Even with the window open, private addresses are not let through.", ["guest","eth","tap","gate","trunk","model","rest"]],
-  [36,  "The window shuts.", "The script loads the closed rules again when the build ends. The firewall is back to the set alone, and the set is still empty.", ["guest","eth","tap","gate","trunk","web"]],
-  [39,  "ARTEX starts.", "PostgreSQL, the runner and the panel come up inside the guest's own Docker.", ["guest","docker","env","artex","runner","pg"]],
-  [42,  "You can reach it.", "An ssh connection from the host carries your browser in, from this host's loopback and nowhere else.", ["browser","guest","docker","artex"]],
-  [46.5,"It can reach nothing.", "Whatever ARTEX tries crosses the tap and is dropped by the host's kernel. Nothing inside the guest takes part in the decision.", null],
-  [51.5,"Next: the allow-list.", "Add the model's address to the allow-list, and one path opens.", null]
+const chapters = [
+  [0,   "Start the sandbox.", "Run artex-sbx up on the Linux host. The script will create the state folder, load the firewall rules and start the guest."],
+  [3.2, "A folder for its state.", "It makes one folder outside the checkout, with an empty allow-list and artex.env for the model."],
+  [5.5, "The rules are written first.", "Before anything runs, the script writes the firewall rules from the allow-list. The allow-list is empty, so the set of allowed addresses is empty."],
+  [7.6, "The kernel takes them.", "With sudo, the script loads the rules before creating the tap device. Whatever arrives on that tap is dropped unless its address and port are in the set."],
+  [10.4,"The host fetches the guest's disk.", "A pinned Ubuntu image, downloaded by the host itself. The guest does not exist yet."],
+  [12.8,"A guest is made.", "A virtual machine with its own kernel and disk. No folder of the host is mounted in it."],
+  [15,  "The guest starts on the tap.", "QEMU runs it as you, with KVM. Its one network card is the tap, so every packet the guest sends arrives at the host's kernel and nowhere else."],
+  [18.5,"It reaches nothing, the host included.", "The forward chain drops what the guest sends outward. The input chain drops what it sends at the host itself."],
+  [24,  "The build window opens.", "Building ARTEX needs the public web. One set element opens public addresses on ports 80 and 443, and the kernel removes it after 90 minutes whether the script is running or not."],
+  [29.5,"ARTEX is built in the guest.", "The panel, runner, worker and egress-proxy images, from ARTEX v0.7.1 at its pinned commit."],
+  [32.4,"The LAN stays shut.", "Even with the window open, private addresses are not let through."],
+  [36,  "The window shuts.", "The script loads the closed rules again when the build ends. The firewall is back to the set alone, and the set is still empty."],
+  [39,  "ARTEX starts.", "PostgreSQL, the runner and the panel come up inside the guest's own Docker."],
+  [42,  "You can reach it.", "An ssh connection from the host carries your browser in, from this host's loopback and nowhere else."],
+  [46.5,"It can reach nothing.", "Whatever ARTEX tries crosses the tap and is dropped by the host's kernel. Nothing inside the guest takes part in the decision."],
+  [51.5,"Next: the allow-list.", "Add the model's address to the allow-list, and one path opens."]
 ];
 
-/* ---- camera: arrive at [centre x, centre y, width] by time t ---- */
-var FULL = [600,235,1200], FOLDER = [250,166,540];
-var CAM = [
-  [0, FULL],
-  [4.2,  FOLDER],
-  [8.6,  [520,165,1000]],  /* the rules go to the kernel */
-  [11.2, FULL],            /* the image comes in; the guest is made */
-  [15.8, [760,130,560]],   /* the card, the tap, the firewall */
-  [19.0, [790,215,800]],   /* and the host itself */
-  [25.0, [765,170,880]],   /* the build: guest, firewall, the public web */
-  [39.8, [470,250,620]],   /* the containers */
-  [42.8, [370,215,760]],   /* browser to ARTEX */
-  [47.2, FULL]
-];
-var LEAD = 1.4;
-
-/* ---- the terminal: commands are typed, the rest is printed ---- */
-var TERM = [
+const terminal = [
   {t:0.4,  cmd:"artex-sbx up", t1:2.6},
   {t:5.5,  html:"<b>==&gt;</b> the firewall rules: closed but for 0 allow-list entries (" + SF + "/guest.nft)"},
   {t:7.6,  html:"<b>==&gt;</b> sudo: making the tap artex0 and loading table inet artex_sandbox"},
@@ -385,185 +273,53 @@ var TERM = [
   {t:42.5, html:"  logs: artex-sbx logs -f     what was dropped: artex-sbx logs --denied"}
 ];
 
-/* ---- routes, in diagram units ---- */
-var R = {
+// Polylines in the diagram's coordinate system.
+const routes = {
+  pol:   [[290,72],[790,72]],
   dl:    [[1010,56],[165,56],[165,64]],
-  web:   [[520,140],[580,140],[690,140],[790,140],[950,140],[990,140],[990,80],[1010,80]],
+  web:   [[580,140],[690,140],[790,140],[950,140],[990,140],[990,80],[1010,80]],
   drop:  [[465,195],[465,140],[580,140],[690,140],[778,140]],
-  gdrop: [[520,140],[580,140],[690,140],[778,140]],
-  ghost: [[520,140],[580,140],[690,140],[790,140],[910,140],[910,170],[910,276]],
-  host:  [[465,195],[465,140],[580,140],[690,140],[790,140],[910,140],[910,170],[910,276]],
-  ui:    [[254,330],[318,330],[318,223],[360,223]]
+  gdrop: [[580,140],[690,140],[778,140]],
+  ghost: [[580,140],[690,140],[790,140],[910,140],[910,170],[910,276]],
+  ui:    [[250,330],[318,330],[318,223],[360,223]]
 };
-Object.keys(R).forEach(function(k){
-  var p = R[k], L = [0], i;
-  for (i = 1; i < p.length; i++) L.push(L[i-1] + Math.hypot(p[i][0]-p[i-1][0], p[i][1]-p[i-1][1]));
-  p.len = L;
-});
-function along(p, f){
-  var L = p.len, d = f * L[L.length-1], i = 1;
-  while (i < L.length-1 && L[i] < d) i++;
-  var s = (d - L[i-1]) / ((L[i] - L[i-1]) || 1);
-  return [p[i-1][0] + (p[i][0]-p[i-1][0])*s, p[i-1][1] + (p[i][1]-p[i-1][1])*s];
-}
 
-/* ---- packets ---- */
-var P = [];
-function pk(r, t0, d, k, o){ o = o || {}; P.push({r:r, t0:t0, d:d, k:k, rev:!!o.rev, x:!!o.x, label:o.label}); }
-[10.6,11.0,11.4].forEach(function(t){ pk("dl", t, 1.4, "dl"); });
-pk("gdrop", 19.0, 0.9, "try", {x:1});
-pk("ghost", 20.8, 1.6, "try", {x:1});
-for (var s = 25.2; s < 32.9; s += 0.8){ pk("web", s, 1.5, "ok"); pk("web", s + 1.5, 1.5, "ok", {rev:1}); }
-pk("gdrop", 32.3, 0.9, "try", {x:1});
-pk("gdrop", 36.5, 0.9, "try", {x:1});
-pk("ui", 43.4, 0.9, "ok"); pk("ui", 44.3, 0.9, "ok", {rev:1});
-pk("ui", 45.2, 0.9, "ok"); pk("ui", 46.1, 0.9, "ok", {rev:1});
-pk("drop", 47.2, 1.1, "try", {x:1});
-pk("host", 48.6, 2.0, "try", {x:1});
-pk("drop", 50.0, 1.1, "try", {x:1});
-pk("ui", 51.0, 0.9, "ok"); pk("ui", 51.9, 0.9, "ok", {rev:1});
+// Moves are [start, end, reply] in seconds. A pan frames the source and
+// destination in turn during the first move.
+const shots = [
+  {at:0, kind:"info", label:"Linux host", show:"start"},
+  {at:3.2, kind:"file", label:"Create files", show:"folder f-allow f-env", key:"folder",
+    flow:"State folder → allow-list + artex.env", view:"folder"},
+  {at:5.5, kind:"file", label:"Write rules", show:"f-allow f-pol"},
+  {at:7.6, kind:"file", label:"Apply rules", show:"f-pol polwire tap gate", flow:"guest.nft → Host firewall",
+    path:"pol", moves:[[8.1,8.6]]},
+  {at:10.4, kind:"file", label:"Download", show:"web dl folder", flow:"Ubuntu image → State folder",
+    view:"all", path:"dl", moves:[[10.7,12.4]]},
+  {at:12.8, kind:"info", label:"Disk image", show:"folder guest"},
+  {at:15, kind:"info", label:"Network", show:"eth tap gate"},
+  {at:18.5, kind:"deny", label:"Blocked", show:"eth tap gate", flow:"Guest → Firewall × 1.1.1.1:443",
+    path:"gdrop", moves:[[19,19.9]]},
+  {at:20.8, kind:"deny", label:"Blocked", show:"eth tap gate host", flow:"Guest → Firewall × Host services",
+    path:"ghost", moves:[[21.3,22.9]]},
+  {at:24, kind:"allow", label:"Build window", show:"eth tap gate web", path:"web",
+    moves:[[25.2,26.5],[26.5,27.8,true],[28,29.3]]},
+  {at:29.5, kind:"info", label:"Build images", show:"docker env artex runner pg task", key:"docker",
+    flow:"Guest → Docker Compose"},
+  {at:32.4, kind:"deny", label:"Blocked", show:"eth tap gate", flow:"Guest → Firewall × 192.168.1.20:4000",
+    path:"gdrop", moves:[[33.2,34.1]]},
+  {at:36, kind:"deny", label:"Blocked", show:"eth tap gate", flow:"Guest → Firewall × pypi.org:443",
+    path:"gdrop", moves:[[36.5,37.4]]},
+  {at:39, kind:"info", label:"Services", show:"pg runner artex", flow:"PostgreSQL · Runner · ARTEX"},
+  {at:42, kind:"allow", label:"SSH tunnel", show:"browser artex", path:"ui",
+    moves:[[43.4,44.3],[44.3,45.2,true]]},
+  {at:46.5, kind:"deny", label:"Blocked", show:"artex eth tap gate", path:"drop", moves:[[47.3,48.4]]},
+  {at:48.7, kind:"deny", label:"Blocked", show:"artex eth tap gate host", flow:"ARTEX → Firewall × Host services",
+    path:"host", moves:[[49,50.8]]},
+  {at:51.5, kind:"deny", label:"Empty allow-list", show:"artex eth tap gate", path:"drop", view:"all",
+    moves:[[52.5,53.6]]}
+];
 
-var NS = "http://www.w3.org/2000/svg";
-var svg = document.getElementById("dia"), pks = document.getElementById("pks");
-function mk(tag, attrs, parent){
-  var e = document.createElementNS(NS, tag);
-  for (var k in attrs) e.setAttribute(k, attrs[k]);
-  (parent || pks).appendChild(e); return e;
-}
-P.forEach(function(p){
-  if (p.k === "tok"){
-    var w = p.label.length * 4.25 + 8;
-    p.c = mk("g", {"class":"tok"}); p.c.style.display = "none";
-    mk("rect", {x:-w/2, y:-6, width:w, height:12}, p.c);
-    mk("text", {x:0, y:2.5, "text-anchor":"middle"}, p.c).textContent = p.label;
-  } else {
-    p.c = mk("circle", {r:5, "class":"pk " + (p.k === "ok" ? "" : p.k)}); p.c.style.display = "none";
-  }
-  if (p.x){
-    var e = along(R[p.r], 1);
-    p.xe = mk("path", {"class":"xx", d:"M" + (e[0]-6) + "," + (e[1]-6) + " l12,12 M" + (e[0]+6) + "," + (e[1]-6) + " l-12,12"});
-    p.xe.style.display = "none";
-  }
-});
-
-function ranges(s){
-  return s.trim().split(/\s+/).map(function(r){
-    var m = r.split("-"); return [parseFloat(m[0]), m[1] === "" || m[1] === undefined ? Infinity : parseFloat(m[1])];
-  });
-}
-function inside(rs, t){ for (var i = 0; i < rs.length; i++) if (t >= rs[i][0] && t < rs[i][1]) return true; return false; }
-var shown = [].map.call(document.querySelectorAll("[data-on]"), function(el){ return {el:el, rs:ranges(el.getAttribute("data-on"))}; });
-var classed = [].map.call(document.querySelectorAll("[data-cls]"), function(el){
-  var m = el.getAttribute("data-cls").split(":"); return {el:el, cls:m[0], rs:ranges(m[1])};
-});
-var focusable = [].map.call(document.querySelectorAll("[data-f]"), function(el){ return {el:el, id:el.getAttribute("data-f")}; });
-
-var term = document.getElementById("term");
-TERM.forEach(function(l){ l.el = document.createElement("div"); if (l.html) l.el.innerHTML = l.html; term.appendChild(l.el); l.key = -1; });
-
-var capn = document.getElementById("capn"), caph = document.getElementById("caph"), capp = document.getElementById("capp");
-var scrub = document.getElementById("scrub"), timeEl = document.getElementById("time"), playBtn = document.getElementById("play");
-var lastCh = -1, lastLines = -1;
-
-function chapterAt(t){ var i = 0; while (i < CH.length-1 && CH[i+1][0] <= t) i++; return i; }
-function mmss(t){ t = Math.floor(t); return Math.floor(t/60) + ":" + ("0" + (t%60)).slice(-2); }
-function ease(f){ return f < 0.5 ? 4*f*f*f : 1 - Math.pow(-2*f + 2, 3) / 2; }
-function camera(t){
-  var i = 0; while (i < CAM.length-1 && CAM[i+1][0] - LEAD <= t) i++;
-  var to = CAM[i][1], from = i ? CAM[i-1][1] : to;
-  var f = i ? ease(Math.max(0, Math.min(1, (t - (CAM[i][0] - LEAD)) / LEAD))) : 1;
-  var cx = from[0] + (to[0]-from[0])*f, cy = from[1] + (to[1]-from[1])*f, w = from[2] + (to[2]-from[2])*f, h = w * VH / VW;
-  return (cx - w/2).toFixed(2) + " " + (cy - h/2).toFixed(2) + " " + w.toFixed(2) + " " + h.toFixed(2);
-}
-
-function render(t){
-  var i;
-  svg.setAttribute("viewBox", camera(t));
-  for (i = 0; i < shown.length; i++) shown[i].el.classList.toggle("on", inside(shown[i].rs, t));
-  for (i = 0; i < classed.length; i++) classed[i].el.classList.toggle(classed[i].cls, inside(classed[i].rs, t));
-
-  for (i = 0; i < P.length; i++){
-    var p = P[i], f = (t - p.t0) / p.d;
-    if (f >= 0 && f <= 1){
-      var q = along(R[p.r], p.rev ? 1 - f : f);
-      if (p.k === "tok") p.c.setAttribute("transform", "translate(" + q[0].toFixed(1) + "," + q[1].toFixed(1) + ")");
-      else { p.c.setAttribute("cx", q[0]); p.c.setAttribute("cy", q[1]); }
-      p.c.style.display = "";
-    } else p.c.style.display = "none";
-    if (p.xe){
-      var a = t - p.t0 - p.d;
-      p.xe.style.display = (a >= 0 && a < 1.6) ? "" : "none";
-      if (a >= 0) p.xe.style.opacity = Math.max(0, Math.min(1, (1.6 - a) / 0.5));
-    }
-  }
-
-  var count = 0;
-  for (i = 0; i < TERM.length; i++){
-    var l = TERM[i], on = t >= l.t;
-    l.el.classList.toggle("on", on); if (on) count++;
-    if (on && l.cmd !== undefined){
-      var n = Math.min(l.cmd.length, Math.floor((t - l.t - 0.2) / (l.t1 - l.t - 0.2) * l.cmd.length));
-      if (n < 0) n = 0;
-      var nextT = i < TERM.length-1 ? TERM[i+1].t : Infinity;
-      var cur = t < nextT && (n < l.cmd.length || t < l.t1 + 0.3 || i === TERM.length-1);
-      var key = n * 2 + (cur ? 1 : 0);
-      if (key !== l.key){
-        l.el.innerHTML = "$ <span class=\"cmd\">" + l.cmd.slice(0, n) + "</span>" + (cur ? "<span class=\"cur\"></span>" : "");
-        l.key = key;
-      }
-    }
-  }
-  if (count !== lastLines){ term.scrollTop = term.scrollHeight; lastLines = count; }
-
-  var c = chapterAt(t);
-  if (c !== lastCh){
-    capn.textContent = "Linux, scene 1: the first up · step " + (c + 1) + " of " + CH.length;
-    caph.textContent = CH[c][1]; capp.textContent = CH[c][2]; lastCh = c;
-    var fo = CH[c][3];
-    for (i = 0; i < focusable.length; i++) focusable[i].el.classList.toggle("dim", !!fo && fo.indexOf(focusable[i].id) < 0);
-  }
-  scrub.value = t;
-  timeEl.textContent = mmss(t) + " / " + mmss(DUR);
-}
-
-/* ---- transport ---- */
-var t = 0, playing = false, speed = 1, last = 0;
-function setPlaying(p){
-  playing = p;
-  playBtn.textContent = p ? "Pause" : (t >= DUR ? "Replay" : "Play");
-  if (p){ last = performance.now(); requestAnimationFrame(tick); }
-}
-function tick(now){
-  if (!playing) return;
-  t += Math.min(0.1, (now - last) / 1000) * speed; last = now;
-  if (t >= DUR){ t = DUR; render(t); setPlaying(false); return; }
-  render(t);
-  requestAnimationFrame(tick);
-}
-function seek(v){ t = Math.max(0, Math.min(DUR, v)); render(t); if (!playing) setPlaying(false); }
-function step(dir){
-  var c = chapterAt(t);
-  if (dir > 0) seek(c < CH.length-1 ? CH[c+1][0] : DUR);
-  else seek(t - CH[c][0] > 0.8 || c === 0 ? CH[c][0] : CH[c-1][0]);
-}
-playBtn.addEventListener("click", function(){ if (!playing && t >= DUR) t = 0; setPlaying(!playing); });
-document.getElementById("prev").addEventListener("click", function(){ step(-1); });
-document.getElementById("next").addEventListener("click", function(){ step(1); });
-document.getElementById("speed").addEventListener("click", function(){
-  speed = speed === 1 ? 2 : speed === 2 ? 0.5 : 1; this.textContent = (speed === 0.5 ? "½" : speed) + "×";
-});
-scrub.addEventListener("input", function(){ seek(parseFloat(scrub.value)); });
-document.addEventListener("keydown", function(e){
-  if (e.target === scrub || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === " "){ if (e.target.tagName === "BUTTON") return; e.preventDefault(); playBtn.click(); }
-  else if (e.key === "ArrowRight"){ e.preventDefault(); step(1); }
-  else if (e.key === "ArrowLeft"){ e.preventDefault(); step(-1); }
-});
-
-var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-if (still){ t = DUR; render(t); setPlaying(false); }
-else { render(0); setPlaying(true); }
-})();
+playScene({ duration: 54, chapters, terminal, routes, shots });
 </script>
 </body>
 </html>

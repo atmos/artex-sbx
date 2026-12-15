@@ -4,117 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>A target and a task on Linux, animated</title>
-<meta name="claude:search" content="An animated architecture diagram of one HTTPS request to a site by name, https://cso-approved.com, from an ARTEX task under artex-sbx as it would go on a Linux host. The allow-list entry is looked up on the host, each Cloudflare address becomes a pair in the nftables set and the name is pinned in the guest. The task's scope names the domain, the worker asks its egress proxy with CONNECT, the proxy checks the name and resolves it, the firewall checks the address, and the connection goes on to Cloudflare and the app on fly.io. Then a name out of scope refused by the proxy, the audit record, and a neighbour on the same CDN address. Play, pause, step by chapter or scrub. Dark violet motion graphic, explainer, data-flow walkthrough, design proposal.">
+<meta name="description" content="Follow a task through the egress proxy and host firewall to Cloudflare and fly.io.">
 <meta name="color-scheme" content="dark">
-<meta name="color-scheme" content="dark">
-<style>
-/* Layout idea: caption, wide diagram with a moving camera, transport, then the console below. Flat colour, thin rules. */
-:root{
-  color-scheme:dark;
-  --ground:#150b1f; --deep:#0d0614; --rule:#45305a; --text:#efe7f5; --muted:#b3a3c4;
-  --violet:#a45cff; --green:#6fe04a; --gold:#f2c230; --lilac:#f4ecfa; --stop:#ff5a6e;
-  --sans:"Helvetica Neue",Helvetica,Arial,sans-serif;
-  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
-}
-*,*::before,*::after{box-sizing:border-box}
-html,body{margin:0}
-body{background:var(--ground);color:var(--text);font-family:var(--sans);line-height:1.45}
-:focus-visible{outline:2px solid var(--green);outline-offset:3px}
-.page{max-width:1320px;margin:0 auto;padding:18px 20px 36px;display:flex;flex-direction:column;gap:12px}
-.lbl{font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:500;color:var(--muted)}
-
-.cap{display:flex;flex-direction:column;gap:4px;min-height:104px}
-.cap h1{margin:0;font-size:clamp(22px,3vw,34px);line-height:1.08;letter-spacing:-.02em;font-weight:700;text-wrap:balance}
-.cap p{margin:0;font-size:15.5px;color:var(--muted);max-width:105ch}
-
-.term{height:200px;overflow:auto;background:var(--deep);border:1px solid var(--rule);padding:10px 14px;
-  font:12.5px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;scrollbar-width:thin}
-.term div{display:none}
-.term div.on{display:block}
-.term b{font-weight:700;color:var(--lilac)}
-.term .cmd{color:var(--gold)}
-.term .g{color:var(--green);font-weight:700}
-.term .y{color:var(--gold)}
-.term .old{color:var(--muted)}
-.term .cur{display:inline-block;width:.6em;height:1.05em;background:var(--muted);vertical-align:text-bottom}
-.diawrap{min-width:0;overflow-x:auto;border:1px solid var(--rule)}
-svg{display:block;width:100%;height:auto}
-
-.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.bar button{font:500 13px var(--sans);color:var(--text);background:none;border:1px solid var(--rule);padding:7px 12px;cursor:pointer;min-width:40px}
-.bar button:hover{border-color:var(--green);color:var(--green)}
-.bar button.main{background:var(--green);border-color:var(--green);color:#10200a;font-weight:700;min-width:76px}
-.bar button.main:hover{color:#10200a}
-.bar input[type=range]{flex:1;min-width:160px;accent-color:var(--green)}
-.bar .time{font:12px var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
-.note{font-size:13px;color:var(--muted);border-top:1px solid var(--rule);padding-top:10px;margin:0;max-width:105ch}
-
-.crumbs{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:13px}
-.crumbs a{color:var(--muted)}
-.crumbs a:hover{color:var(--green)}
-.crumbs .here{color:var(--text)}
-
-/* diagram */
-svg text{font-family:var(--sans);fill:var(--text)}
-.t-lbl{font-size:10.5px;font-weight:600;letter-spacing:.13em;fill:var(--muted)}
-.t-ttl{font-size:12.5px;font-weight:700;letter-spacing:.07em}
-.t-mono,.t-mono text{font-family:var(--mono);font-size:11.5px}
-svg .t-tiny,svg .t-tiny text{font-family:var(--mono);font-size:5.5px;fill:var(--muted)}
-svg .t-dim{fill:var(--muted)}
-svg .t-ok{fill:var(--green)}
-svg .t-gold{fill:var(--gold)}
-svg .t-stop{fill:var(--stop)}
-.box{fill:var(--ground);stroke:var(--rule);stroke-width:1}
-.card{fill:var(--deep);stroke:var(--rule);stroke-width:1}
-.wire{fill:none;stroke:var(--rule);stroke-width:1.5;transition:stroke .4s}
-.wire.lit{stroke:var(--text)}
-.wire.open{stroke:var(--green)}
-.wire.dash{stroke:var(--gold);stroke-dasharray:3 4}
-.n{opacity:0;transition:opacity .45s}
-.n.on{opacity:1}
-.f{transition:opacity .6s}
-.f.dim{opacity:.22}
-.frame{fill:var(--deep);stroke:var(--violet);stroke-width:1.5}
-#gatebox{stroke:var(--text)}
-#seat{fill:none;stroke:var(--green);stroke-width:1;stroke-dasharray:2 4}
-.outnode .box{transition:stroke .4s}
-.outnode.open .box{stroke:var(--green)}
-.ctr .box{fill:var(--deep);stroke:var(--green);transition:stroke .4s}
-.ctr .dot{fill:var(--green);transition:fill .4s}
-.ctr .in{transition:opacity .4s}
-.ctr.down .box{stroke:var(--rule);stroke-dasharray:3 3}
-.ctr.down .dot{fill:var(--rule)}
-.ctr.down .in{opacity:.4}
-.ghost{fill:none;stroke:var(--rule);stroke-dasharray:4 4}
-.pk{fill:var(--green)}
-.pk.try{fill:var(--ground);stroke:var(--muted);stroke-width:1.5}
-.xx{stroke:var(--stop);stroke-width:2.5;fill:none}
-.block{stroke:var(--stop);stroke-width:3}
-.tok rect{fill:var(--ground);stroke:var(--gold);stroke-width:.8}
-.tok text{font-family:var(--mono);font-size:7px;fill:var(--gold)}
-
-.ctr .t-ttl{letter-spacing:0}
-@media (max-width:640px){.cap{min-height:150px}}
-@media (prefers-reduced-motion:reduce){.n,.f,.wire,.ctr .box,.ctr .dot,.ctr .in{transition:none}}
-</style>
+<link rel="stylesheet" href="player.css">
 </head>
 <body>
-<div class="page">
+<main class="page">
   <nav class="crumbs" aria-label="Site">
     <a href="../">← artex-sbx</a>
-    <a href="allow-list-linux.html">Previous scene: the allow-list and a restart</a>
-    <a href="up-linux.html">Scene 1: the first up</a>
+    <a href="allow-list-linux.html">← The allow-list and a restart</a>
+    <a href="up-linux.html">The first up ↺</a>
   </nav>
   <div class="cap" aria-live="polite">
-    <span class="lbl" id="capn">Linux, scene 3: a target and a task</span>
-    <h1 id="caph">Where the allow-list left it.</h1>
+    <span class="lbl" id="capn"><span id="step"></span>Linux 03 · A target and a task</span>
+    <h1 id="caph">Only the model gateway is open.</h1>
     <p id="capp"></p>
   </div>
 
   <div class="diawrap">
   <svg id="dia" viewBox="0 0 1200 470" role="img" aria-label="Architecture diagram: this Linux host, the state folder, the kernel's firewall, the guest with one task's worker and egress proxy, and outside it Cloudflare's edge, the app on fly.io, the public web and the model gateway">
     <!-- outside -->
-    <text class="t-lbl" x="1010" y="36">OUTSIDE THIS HOST</text>
+    <text class="t-lbl f" data-f="outside" x="1010" y="36">OUTSIDE THIS HOST</text>
     <g class="f" data-f="trunk">
       <polyline class="wire" points="990,89 990,360"/>
     </g>
@@ -148,8 +58,10 @@ svg .t-stop{fill:var(--stop)}
     </g>
 
     <!-- the host -->
-    <rect class="box" x="20" y="20" width="950" height="430" style="stroke:var(--muted)"/>
-    <text class="t-lbl" x="34" y="42">THIS LINUX HOST</text>
+    <g class="f" data-f="host-frame">
+      <rect class="box boundary" x="20" y="20" width="950" height="430"/>
+      <text class="t-lbl" x="34" y="42">THIS LINUX HOST</text>
+    </g>
 
     <!-- state folder -->
     <g class="f" data-f="folder">
@@ -196,14 +108,6 @@ svg .t-stop{fill:var(--stop)}
       <text class="t-mono t-ok" x="52" y="344">http://127.0.0.1:8787</text>
       <polyline class="wire open" points="250,330 318,330 318,213 355,213"/>
       <text class="t-mono t-dim" x="258" y="322">ssh -L</text>
-    </g>
-
-    <!-- legend -->
-    <g class="f" data-f="legend">
-      <circle class="pk" cx="46" cy="386" r="5"/><text class="t-mono t-dim" x="62" y="390">let through</text>
-      <circle class="pk try" cx="46" cy="404" r="5"/><text class="t-mono t-dim" x="62" y="408">an attempt</text>
-      <path class="xx" d="M41,417 l10,10 M51,417 l-10,10"/><text class="t-mono t-dim" x="62" y="426">refused, or no way through</text>
-      <rect x="40" y="435" width="12" height="9" style="fill:none;stroke:var(--gold)"/><text class="t-mono t-dim" x="62" y="444">a rule, a name or a request passed on</text>
     </g>
 
     <!-- guest -->
@@ -257,8 +161,8 @@ svg .t-stop{fill:var(--stop)}
         <text class="t-mono t-dim" x="365" y="290">worker + egress proxy</text>
       </g>
       <g class="n" data-on="29.2-">
-        <rect x="355" y="250" width="330" height="142" style="fill:none;stroke:var(--violet);stroke-dasharray:4 4"/>
-        <text class="t-lbl" x="365" y="268">TASK 7 · ITS OWN NETWORK, NO ROUTE OUT</text>
+        <rect x="355" y="250" width="330" height="142" class="task"/>
+        <text class="t-lbl" x="535" y="268" text-anchor="middle">TASK 7 · NO DIRECT ROUTE</text>
         <text class="t-tiny" x="365" y="364">data/egress-audit/7/egress.jsonl</text>
         <text class="t-tiny n" data-on="56-" x="365" y="374" style="fill:var(--text)">cso-approved.com 443 104.21.40.7 https-connect allow</text>
         <text class="t-tiny n" data-on="58.6-" x="365" y="383" style="fill:var(--stop)">api.github.com 443 https-connect deny</text>
@@ -266,7 +170,7 @@ svg .t-stop{fill:var(--stop)}
     </g>
     <g class="f" data-f="worker">
       <g class="n" data-on="31.2-">
-        <polyline class="wire" points="455,313 550,313" data-cls="open:47-"/>
+        <polyline class="wire" points="455,305 550,305" data-cls="open:47-"/>
         <g class="ctr">
           <rect class="box" x="365" y="278" width="90" height="70"/>
           <circle class="dot" cx="444" cy="289" r="4"/>
@@ -279,13 +183,13 @@ svg .t-stop{fill:var(--stop)}
     </g>
     <g class="f" data-f="proxy">
       <g class="n" data-on="30.2-">
-        <polyline class="wire" points="672,278 672,155" data-cls="open:45.8-"/>
-        <text class="t-tiny" x="666" y="246" text-anchor="end">egress-net</text>
+        <polyline class="wire" points="672,278 672,161" data-cls="open:45.8-"/>
+        <text class="t-tiny" x="650" y="246" text-anchor="end">egress-net</text>
         <g class="ctr">
           <rect class="box" x="550" y="278" width="130" height="70"/>
-          <circle class="dot" cx="669" cy="289" r="4"/>
-          <text class="t-ttl" x="559" y="297">egress proxy</text>
-          <text class="t-mono t-gold" x="559" y="315">cso-approved.com</text>
+          <circle class="dot" cx="656" cy="289" r="4"/>
+          <text class="t-ttl" x="559" y="294">egress proxy</text>
+          <text class="t-mono t-gold" x="559" y="320">cso-approved.com</text>
           <text class="t-tiny" x="559" y="330">ARTEX_SCOPE_DOMAINS=cso-approved.com</text>
           <text class="t-tiny n" data-on="30.2-36.6" x="559" y="340">names in scope, and nothing else</text>
           <text class="t-tiny n" data-on="36.6-41.3" x="559" y="340" style="fill:var(--green)">cso-approved.com: in scope</text>
@@ -300,9 +204,9 @@ svg .t-stop{fill:var(--stop)}
 
     <g class="f" data-f="eth">
       <polyline class="wire lit" points="690,140 700,140" data-cls="open:45.8-"/>
-      <rect class="box" x="600" y="125" width="90" height="30"/>
-      <text class="t-mono" x="645" y="140" text-anchor="middle">eth0</text>
-      <text class="t-tiny" x="645" y="150" text-anchor="middle">the only card</text>
+      <rect class="box" x="600" y="119" width="90" height="42"/>
+      <text class="t-mono" x="645" y="133" text-anchor="middle">eth0</text>
+      <text class="t-tiny" x="645" y="155" text-anchor="middle">the only card</text>
     </g>
     <g class="f" data-f="tap">
       <polyline class="wire lit" points="700,140 790,140" data-cls="open:45.8-"/>
@@ -313,12 +217,12 @@ svg .t-stop{fill:var(--stop)}
     <g class="f" data-f="gate">
       <polyline class="wire open" points="950,140 990,140"/>
       <rect class="box" id="gatebox" x="790" y="60" width="160" height="110"/>
-      <text class="t-ttl" x="802" y="84">THE FIREWALL</text>
-      <text class="t-mono t-dim" x="802" y="102">nftables · kernel</text>
-      <text class="t-mono t-dim" x="802" y="120">192.168.1.20:4000</text>
-      <text class="t-mono t-gold n" data-on="17.2-" x="802" y="136">104.21.40.7:443</text>
-      <text class="t-mono t-gold n" data-on="17.2-" x="802" y="152">172.67.150.9:443</text>
-      <text class="t-tiny" x="802" y="164">an address and a port · never a name</text>
+      <text class="t-ttl" x="802" y="78">THE FIREWALL</text>
+      <text class="t-mono t-dim" x="802" y="93">nftables · kernel</text>
+      <text class="t-mono t-dim" x="802" y="107">192.168.1.20:4000</text>
+      <text class="t-mono t-gold n" data-on="17.2-" x="802" y="120">104.21.40.7:443</text>
+      <text class="t-mono t-gold n" data-on="17.2-" x="802" y="132">172.67.150.9:443</text>
+      <text class="t-tiny" x="802" y="159">match IPv4 address and TCP port</text>
     </g>
 
     <!-- the host itself -->
@@ -328,80 +232,58 @@ svg .t-stop{fill:var(--stop)}
       <rect class="box" x="790" y="300" width="160" height="80"/>
       <text class="t-ttl" x="802" y="322">THE HOST ITSELF</text>
       <text class="t-mono t-dim" x="802" y="340">sshd, Docker, …</text>
-      <text class="t-mono t-ok" x="802" y="358">shut to the guest</text>
+      <text class="t-mono t-stop" x="802" y="358">shut to the guest</text>
       <text class="t-tiny" x="802" y="371">input chain: iifname "artex0" drop</text>
     </g>
 
-    <!-- notes that come and go -->
-    <g class="t-mono">
-      <text class="t-ok n" data-on="43.8-46.6" x="706" y="192">104.21.40.7:443 in the set</text>
-      <text class="t-gold n" data-on="69.4-73.2" x="706" y="192">a neighbour's site, same address</text>
-      <text class="t-gold n" data-on="69.4-73.2" x="706" y="208">in the set: let through</text>
+    <g aria-hidden="true">
+      <path id="corners" class="corners"/>
+      <polyline id="route" class="route"/>
+      <path id="end-mark"/>
+      <g id="packet">
+        <circle class="halo" r="9"/>
+        <circle class="packet" r="4.5"/>
+      </g>
     </g>
-
-    <g id="pks"></g>
   </svg>
-  </div>
-
   <div class="bar">
     <button class="main" id="play" type="button">Pause</button>
-    <button id="prev" type="button" aria-label="Previous step">‹</button>
-    <button id="next" type="button" aria-label="Next step">›</button>
+    <button id="prev" type="button" aria-label="Previous step"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3V17M16 4L8 10L16 16Z"/></svg></button>
+    <button id="next" type="button" aria-label="Next step"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15 3V17M4 4L12 10L4 16Z"/></svg></button>
     <input id="scrub" type="range" min="0" max="80" step="0.05" value="0" aria-label="Position in the scene">
     <span class="time" id="time">0:00 / 1:20</span>
     <button id="speed" type="button" aria-label="Playback speed">1×</button>
   </div>
+  </div>
   <div class="term" id="term" aria-label="Terminal output"></div>
-  <p class="note">The script is written and has not yet been run on a Linux host: the terminal text is what it is written to print. cso-approved.com stands for any site that sits behind Cloudflare with its app on fly.io, and the addresses are examples. The scope, the proxy and the audit line are as ARTEX v0.7.1's source has them; a task reaching a target by name has not been run under this script. The small print inside a file or a box is what it holds at that moment; it is sized to be read when the camera moves in. Space plays and pauses, the arrow keys step.</p>
-</div>
+  <p class="note">Focus follows the current step. Overview keeps the whole diagram in view. Press Space to play or pause and use the arrow keys to step through the scene.</p>
+  <p class="note">This walkthrough shows expected output. The script has yet to run end to end on a Linux host with KVM. The domain and addresses are examples. The scope, proxy and audit log reflect the ARTEX v0.7.1 source. A task reaching a target by name has yet to be tested under this script.</p>
+</main>
 
+<script src="player.js"></script>
 <script>
-(function(){
 "use strict";
-var DUR = 80, VW = 1200, VH = 470;
 
-/* ---- caption, and which parts are in focus (null: all of them) ---- */
-var CH = [
-  [0,   "Where the allow-list left it.", "ARTEX has its model and nothing else. No target is on the allow-list, and no task is running.", null],
-  [4,   "Add the target, by name.", "An entry is one host and one TCP port. https:// means port 443. The name is written down as you gave it.", ["folder","f-allow"]],
-  [9.5, "The host looks the name up.", "A firewall cannot match a name, so the script asks this host's DNS, for IPv4 only. cso-approved.com sits behind Cloudflare, so the answers are Cloudflare's edge, not the app.", ["folder","f-allow","f-names","cf"]],
-  [14,  "Each address becomes a pair in the set.", "Two addresses, one port: two pairs. The kernel swaps the new table in one step, as before.", ["folder","f-names","f-pol","polwire","gate"]],
-  [19,  "The name is pinned in the guest.", "The guest has no DNS to ask. The script writes the same addresses into its /etc/hosts, so the guest and the firewall agree on what cso-approved.com means.", ["folder","f-names","guest","hosts"]],
-  [24,  "Approve the target in the task's scope.", "The allow-list opened those addresses to the whole guest. ARTEX narrows that per task: in the panel, you approve the domain cso-approved.com for task 7.", ["browser","guest","docker","artex","pg"]],
-  [28.5,"The runner gives the task its own network.", "A network with no route out, an egress proxy that holds the task's scope, and a worker whose only way out is that proxy.", ["guest","docker","runner","task","worker","proxy"]],
-  [34,  "The worker asks its proxy, by name.", "The agent runs curl https://cso-approved.com/. The worker looks nothing up. curl hands the name to the proxy: CONNECT cso-approved.com:443.", ["task","worker","proxy"]],
-  [38,  "The proxy checks the name, then finds its address.", "cso-approved.com is in this task's scope. The proxy asks the guest's resolver, which answers from the pin: 104.21.40.7.", ["guest","hosts","task","worker","proxy"]],
-  [42.5,"The firewall sees an address and a port.", "The proxy's connection leaves by the guest's one card. The forward chain finds 104.21.40.7 . 443 in the set and lets it out. It never learns the name.", ["task","proxy","eth","tap","gate","trunk","cf"]],
-  [47,  "TLS runs from curl to Cloudflare.", "The proxy answers 200 and steps back. curl's handshake, with the name cso-approved.com in it, rides the tunnel. The proxy and the firewall carry what they cannot read.", ["task","worker","proxy","eth","tap","gate","trunk","cf"]],
-  [52,  "Cloudflare takes it on to fly.io.", "Cloudflare ends the TLS, picks the site by its name and opens its own connection to the origin. Fly's edge carries that to the app's machine. The answer comes back the same way.", ["gate","trunk","cf","fly"]],
-  [57,  "A name out of scope stops at the proxy.", "The agent tries api.github.com. The proxy answers 403, and nothing reaches the firewall. A connection that skips the proxy has no route at all.", ["task","worker","proxy"]],
-  [62.5,"The audit has the name.", "ARTEX records each connection: the name, the address it resolved to, the decision and the bytes. The firewall could only have told you an address and a port.", ["task","worker","proxy"]],
-  [67.5,"The firewall checks addresses, not names.", "Outside a task's proxy, this entry is port 443 of two Cloudflare addresses, and so every site served from them. The panel could reach a neighbour there. Only the scope holds a task to cso-approved.com.", ["artex","eth","tap","gate","trunk","cf"]],
-  [73.5,"A target needs both.", "On the allow-list, by address, for the guest. In the task's scope, by name, for the task. www.cso-approved.com and port 80 are entries of their own.", null]
+const chapters = [
+  [0,   "Only the model gateway is open.", "ARTEX has its model and nothing else. No target is on the allow-list, and no task is running."],
+  [4,   "Add the target, by name.", "An entry is one host and one TCP port. https:// means port 443. The name is written down as you gave it."],
+  [9.5, "The host looks the name up.", "A firewall cannot match a name, so the script asks this host's DNS, for IPv4 only. cso-approved.com sits behind Cloudflare, so the answers are Cloudflare's edge, not the app."],
+  [14,  "Each address becomes a pair in the set.", "Two addresses, one port: two pairs. The kernel swaps the new table in one step, as before."],
+  [19,  "The name is pinned in the guest.", "The guest has no DNS to ask. The script writes the same addresses into its /etc/hosts, so the guest and the firewall agree on what cso-approved.com means."],
+  [24,  "Approve the target in the task's scope.", "The allow-list opened those addresses to the whole guest. ARTEX narrows that per task: in the panel, you approve the domain cso-approved.com for task 7."],
+  [28.5,"The runner gives the task its own network.", "A network with no route out, an egress proxy that holds the task's scope, and a worker whose only way out is that proxy."],
+  [34,  "The worker asks its proxy, by name.", "The agent runs curl https://cso-approved.com/. The worker looks nothing up. curl hands the name to the proxy: CONNECT cso-approved.com:443."],
+  [38,  "The proxy checks the name, then finds its address.", "cso-approved.com is in this task's scope. The proxy asks the guest's resolver, which answers from the pin: 104.21.40.7."],
+  [42.5,"The firewall sees an address and a port.", "The proxy's connection leaves by the guest's one card. The forward chain finds 104.21.40.7 . 443 in the set and lets it out. It never learns the name."],
+  [47,  "TLS runs from curl to Cloudflare.", "The proxy answers 200 and steps back. curl's handshake, with the name cso-approved.com in it, rides the tunnel. The proxy and the firewall carry what they cannot read."],
+  [52,  "Cloudflare takes it on to fly.io.", "Cloudflare ends the TLS, picks the site by its name and opens its own connection to the origin. Fly's edge carries that to the app's machine. The answer comes back the same way."],
+  [57,  "A name out of scope stops at the proxy.", "The agent tries api.github.com. The proxy answers 403, and nothing reaches the firewall. A connection that skips the proxy has no route at all."],
+  [62.5,"The audit has the name.", "ARTEX records each connection: the name, the address it resolved to, the decision and the bytes. The firewall could only have told you an address and a port."],
+  [67.5,"The firewall checks addresses, not names.", "Outside a task's proxy, this entry is port 443 of two Cloudflare addresses, and so every site served from them. The panel could reach a neighbour there. Only the scope holds a task to cso-approved.com."],
+  [73.5,"A target needs both.", "On the allow-list, by address, for the guest. In the task's scope, by name, for the task. www.cso-approved.com and port 80 are entries of their own."]
 ];
 
-/* ---- camera: arrive at [centre x, centre y, width] by time t ---- */
-var FULL = [600,235,1200], PATH = [790,190,840], TASK = [520,318,430];
-var CAM = [
-  [0, FULL],
-  [5.4,  [165,138,360]],   /* allow-list */
-  [10.6, [165,170,360]],   /* names */
-  [15.4, [520,165,1000]],  /* folder to firewall */
-  [20.2, [300,165,580]],   /* names to /etc/hosts */
-  [25.2, [350,265,680]],   /* browser, panel, postgres */
-  [29.8, [520,300,470]],   /* the task */
-  [35.2, TASK],
-  [39.2, [510,240,600]],   /* proxy and /etc/hosts */
-  [43.6, PATH],
-  [53.2, [915,150,570]],   /* firewall, Cloudflare, fly.io */
-  [58.0, TASK],
-  [68.6, [770,190,880]],   /* panel to Cloudflare */
-  [74.6, FULL]
-];
-var LEAD = 1.4;
-
-/* ---- the terminal: commands are typed, the rest is printed ---- */
-var TERM = [
+const terminal = [
   {t:0,    html:"<span class=\"old\">  allow-list: 1 entry, the model gateway. No target, no task.</span>"},
   {t:4.2,  cmd:"artex-sbx network-allow-list add https://cso-approved.com target", t1:7.0},
   {t:7.4,  html:"added https://cso-approved.com (cso-approved.com, TCP port 443)"},
@@ -414,202 +296,68 @@ var TERM = [
   {t:57.4, html:"<span class=\"old\">  # the agent, again: curl https://api.github.com/</span>"},
   {t:62.7, cmd:"artex-sbx logs --egress 7", t1:64.2},
   {t:64.7, html:"{\"host\":\"cso-approved.com\",\"port\":443,\"resolved_ip\":\"104.21.40.7\",\"protocol\":\"https-connect\",\"decision\":\"<span class=\"g\">allow</span>\",\"bytes\":18243}"},
-  {t:65.0, html:"{\"host\":\"api.github.com\",\"port\":443,\"resolved_ip\":\"\",\"protocol\":\"https-connect\",\"decision\":\"<span class=\"y\">deny</span>\",\"bytes\":0}"},
+  {t:65.0, html:"{\"host\":\"api.github.com\",\"port\":443,\"resolved_ip\":\"\",\"protocol\":\"https-connect\",\"decision\":\"<span class=\"r\">deny</span>\",\"bytes\":0}"},
   {t:65.4, cmd:"", t1:65.5}
 ];
 
-/* ---- routes, in diagram units ---- */
-var R = {
-  pol:    [[300,72],[790,72]],
+// Polylines in the diagram's coordinate system.
+const routes = {
+  model:  [[400,190],[400,172],[575,172],[575,140],[990,140],[990,360],[1010,360]],
+  pol:    [[290,72],[790,72]],
   pin:    [[278,182],[312,182],[312,142],[345,142]],
-  scope:  [[254,330],[318,330],[318,213],[355,213]],
-  ask:    [[474,313],[484,313]],
+  scope:  [[250,330],[318,330],[318,213],[355,213],[355,178],[608,178],[608,190]],
+  ask:    [[455,305],[550,305]],
   dns:    [[660,278],[660,172],[500,172],[500,162]],
   out:    [[672,278],[672,140],[690,140],[790,140],[950,140],[990,140],[990,89],[1010,89]],
-  tun:    [[455,313],[550,313],[672,313],[672,140],[690,140],[790,140],[950,140],[990,140],[990,89],[1010,89]],
+  tun:    [[455,305],[550,305],[672,305],[672,140],[690,140],[790,140],[950,140],[990,140],[990,89],[1010,89]],
   orig:   [[1097,128],[1097,160]],
-  deny:   [[455,313],[544,313]],
+  deny:   [[455,305],[542,305]],
   direct: [[410,278],[410,249]],
   panel:  [[400,190],[400,172],[575,172],[575,140],[600,140],[690,140],[790,140],[950,140],[990,140],[990,89],[1010,89]]
 };
-Object.keys(R).forEach(function(k){
-  var p = R[k], L = [0], i;
-  for (i = 1; i < p.length; i++) L.push(L[i-1] + Math.hypot(p[i][0]-p[i-1][0], p[i][1]-p[i-1][1]));
-  p.len = L;
-});
-function along(p, f){
-  var L = p.len, d = f * L[L.length-1], i = 1;
-  while (i < L.length-1 && L[i] < d) i++;
-  var s = (d - L[i-1]) / ((L[i] - L[i-1]) || 1);
-  return [p[i-1][0] + (p[i][0]-p[i-1][0])*s, p[i-1][1] + (p[i][1]-p[i-1][1])*s];
-}
 
-/* ---- packets and the rules, names or requests that get passed on ---- */
-var P = [];
-function pk(r, t0, d, k, o){ o = o || {}; P.push({r:r, t0:t0, d:d, k:k, rev:!!o.rev, x:!!o.x, label:o.label}); }
-pk("pol",   15.6, 1.6, "tok", {label:"104.21.40.7 . 443, 172.67.150.9 . 443"});
-pk("pin",   19.9, 1.5, "tok", {label:"cso-approved.com"});
-pk("scope", 25.2, 1.4, "tok", {label:"scope: cso-approved.com"});
-pk("ask",   35.2, 1.4, "tok", {label:"CONNECT cso-approved.com:443"});
-pk("dns",   38.8, 1.1, "tok", {label:"cso-approved.com?"});
-pk("dns",   40.2, 1.1, "tok", {label:"104.21.40.7", rev:1});
-pk("out",   43.4, 2.2, "ok");
-pk("out",   45.8, 1.2, "ok", {rev:1});
-/* a round trip: worker to Cloudflare, on to fly.io when far is set, and back */
-function trip(s, far){
-  pk("tun", s, 1.9, "ok");
-  if (far){ pk("orig", s + 1.9, 0.4, "ok"); pk("orig", s + 2.3, 0.4, "ok", {rev:1}); }
-  pk("tun", s + (far ? 2.7 : 1.9), 1.9, "ok", {rev:1});
-}
-trip(47.4); trip(49.4);
-trip(52.4, 1); trip(54.0, 1);
-pk("deny",   57.8, 0.8, "try", {x:1});
-pk("direct", 60.2, 0.6, "try", {x:1});
-pk("panel",  68.8, 2.6, "try");
-pk("panel",  71.4, 1.8, "try", {rev:1});
-trip(74.2, 1); trip(75.8, 1);
+// Moves are [start, end, reply] in seconds. A pan frames the source and
+// destination in turn during the first move.
+const shots = [
+  {at:0, kind:"allow", label:"Allowed", show:"artex eth tap gate model", path:"model",
+    moves:[[1,2.5],[2.5,4,true]]},
+  {at:4, kind:"file", label:"Add target", show:"f-allow", flow:"allow-list → cso-approved.com:443"},
+  {at:9.5, kind:"file", label:"Resolve name", show:"f-allow f-names"},
+  {at:14, kind:"file", label:"Write rules", show:"f-names f-pol"},
+  {at:15.3, kind:"file", label:"Apply rules", show:"f-pol polwire gate", flow:"guest.nft → Host firewall",
+    path:"pol", moves:[[16,17.2]]},
+  {at:19, kind:"file", label:"Pin addresses", show:"f-names hosts", path:"pin", moves:[[19.9,21.4]]},
+  {at:24, kind:"file", label:"Approve scope", show:"browser artex pg", path:"scope", moves:[[25.2,26.6]]},
+  {at:28.5, kind:"info", label:"Task network", show:"runner task worker proxy", key:"task",
+    flow:"Runner → Worker + egress proxy"},
+  {at:34, kind:"file", label:"CONNECT", show:"worker proxy", path:"ask", moves:[[35.2,36.6]]},
+  {at:38, kind:"file", label:"Resolve name", show:"proxy hosts", path:"dns", moves:[[38.9,40]]},
+  {at:40.2, kind:"allow", label:"In scope", show:"hosts proxy", flow:"104.21.40.7 → Egress proxy",
+    path:"dns", reverse:true, moves:[[40.2,41.3]]},
+  {at:42.5, kind:"allow", label:"Allowed", show:"proxy eth tap gate cf", key:"gate",
+    flow:"Egress proxy → Firewall → Cloudflare", path:"out",
+    pan:["proxy eth tap gate","eth tap gate cf"], moves:[[43.4,45.6]]},
+  {at:45.6, kind:"allow", label:"Reply", show:"cf gate tap eth proxy", flow:"Cloudflare → Firewall → Egress proxy",
+    path:"out", reverse:true, moves:[[45.8,47]]},
+  {at:47, kind:"allow", label:"TLS tunnel", show:"worker proxy eth tap gate cf", flow:"Worker → Egress proxy → Firewall → Cloudflare",
+    path:"tun", moves:[[47.6,49.6],[49.6,51.6,true]]},
+  {at:52, kind:"allow", label:"Origin request", show:"cf fly", path:"orig", moves:[[53,54.2]]},
+  {at:54.4, kind:"allow", label:"Reply", show:"fly cf", path:"orig", reverse:true, moves:[[54.5,55.7]]},
+  {at:57, kind:"deny", label:"403 Forbidden", show:"worker proxy", flow:"Worker → Proxy × api.github.com",
+    path:"deny", moves:[[57.8,58.6]]},
+  {at:60, kind:"deny", label:"No route", show:"task worker", key:"worker", flow:"Worker × Direct connection",
+    path:"direct", moves:[[60.2,60.8]]},
+  {at:62.5, kind:"info", label:"Audit log", show:"task worker proxy", key:"task", flow:"Task 7 → egress.jsonl"},
+  {at:67.5, kind:"allow", label:"Shared address", show:"artex eth tap gate cf", key:"gate",
+    flow:"ARTEX → Firewall → Cloudflare", path:"panel", moves:[[68.8,71.4],[71.4,73.2,true]]},
+  {at:73.5, kind:"allow", label:"Allowed", show:"worker proxy eth tap gate cf", flow:"Worker → Proxy → Firewall → Cloudflare",
+    view:"all", path:"tun", moves:[[74.5,76.5]]},
+  {at:76.5, kind:"allow", label:"Origin", show:"cf fly", view:"all", path:"orig", moves:[[76.5,77],[77,77.5,true]]},
+  {at:77.5, kind:"allow", label:"Reply", show:"cf gate tap eth proxy worker", flow:"Cloudflare → Firewall → Proxy → Worker",
+    view:"all", path:"tun", reverse:true, moves:[[77.5,79.5]]}
+];
 
-var NS = "http://www.w3.org/2000/svg";
-var svg = document.getElementById("dia"), pks = document.getElementById("pks");
-function mk(tag, attrs, parent){
-  var e = document.createElementNS(NS, tag);
-  for (var k in attrs) e.setAttribute(k, attrs[k]);
-  (parent || pks).appendChild(e); return e;
-}
-P.forEach(function(p){
-  if (p.k === "tok"){
-    var w = p.label.length * 4.25 + 8;
-    p.c = mk("g", {"class":"tok"}); p.c.style.display = "none";
-    mk("rect", {x:-w/2, y:-6, width:w, height:12}, p.c);
-    mk("text", {x:0, y:2.5, "text-anchor":"middle"}, p.c).textContent = p.label;
-  } else {
-    p.c = mk("circle", {r:5, "class":"pk " + (p.k === "ok" ? "" : p.k)}); p.c.style.display = "none";
-  }
-  if (p.x){
-    var e = along(R[p.r], 1);
-    p.xe = mk("path", {"class":"xx", d:"M" + (e[0]-6) + "," + (e[1]-6) + " l12,12 M" + (e[0]+6) + "," + (e[1]-6) + " l-12,12"});
-    p.xe.style.display = "none";
-  }
-});
-
-function ranges(s){
-  return s.trim().split(/\s+/).map(function(r){
-    var m = r.split("-"); return [parseFloat(m[0]), m[1] === "" || m[1] === undefined ? Infinity : parseFloat(m[1])];
-  });
-}
-function inside(rs, t){ for (var i = 0; i < rs.length; i++) if (t >= rs[i][0] && t < rs[i][1]) return true; return false; }
-var shown = [].map.call(document.querySelectorAll("[data-on]"), function(el){ return {el:el, rs:ranges(el.getAttribute("data-on"))}; });
-var classed = [].map.call(document.querySelectorAll("[data-cls]"), function(el){
-  var m = el.getAttribute("data-cls").split(":"); return {el:el, cls:m[0], rs:ranges(m[1])};
-});
-var focusable = [].map.call(document.querySelectorAll("[data-f]"), function(el){ return {el:el, id:el.getAttribute("data-f")}; });
-
-var term = document.getElementById("term");
-TERM.forEach(function(l){ l.el = document.createElement("div"); if (l.html) l.el.innerHTML = l.html; term.appendChild(l.el); l.key = -1; });
-
-var capn = document.getElementById("capn"), caph = document.getElementById("caph"), capp = document.getElementById("capp");
-var scrub = document.getElementById("scrub"), timeEl = document.getElementById("time"), playBtn = document.getElementById("play");
-var lastCh = -1, lastLines = -1;
-
-function chapterAt(t){ var i = 0; while (i < CH.length-1 && CH[i+1][0] <= t) i++; return i; }
-function mmss(t){ t = Math.floor(t); return Math.floor(t/60) + ":" + ("0" + (t%60)).slice(-2); }
-function ease(f){ return f < 0.5 ? 4*f*f*f : 1 - Math.pow(-2*f + 2, 3) / 2; }
-function camera(t){
-  var i = 0; while (i < CAM.length-1 && CAM[i+1][0] - LEAD <= t) i++;
-  var to = CAM[i][1], from = i ? CAM[i-1][1] : to;
-  var f = i ? ease(Math.max(0, Math.min(1, (t - (CAM[i][0] - LEAD)) / LEAD))) : 1;
-  var cx = from[0] + (to[0]-from[0])*f, cy = from[1] + (to[1]-from[1])*f, w = from[2] + (to[2]-from[2])*f, h = w * VH / VW;
-  return (cx - w/2).toFixed(2) + " " + (cy - h/2).toFixed(2) + " " + w.toFixed(2) + " " + h.toFixed(2);
-}
-
-function render(t){
-  var i;
-  svg.setAttribute("viewBox", camera(t));
-  for (i = 0; i < shown.length; i++) shown[i].el.classList.toggle("on", inside(shown[i].rs, t));
-  for (i = 0; i < classed.length; i++) classed[i].el.classList.toggle(classed[i].cls, inside(classed[i].rs, t));
-
-  for (i = 0; i < P.length; i++){
-    var p = P[i], f = (t - p.t0) / p.d;
-    if (f >= 0 && f <= 1){
-      var q = along(R[p.r], p.rev ? 1 - f : f);
-      if (p.k === "tok") p.c.setAttribute("transform", "translate(" + q[0].toFixed(1) + "," + q[1].toFixed(1) + ")");
-      else { p.c.setAttribute("cx", q[0]); p.c.setAttribute("cy", q[1]); }
-      p.c.style.display = "";
-    } else p.c.style.display = "none";
-    if (p.xe){
-      var a = t - p.t0 - p.d;
-      p.xe.style.display = (a >= 0 && a < 1.6) ? "" : "none";
-      if (a >= 0) p.xe.style.opacity = Math.max(0, Math.min(1, (1.6 - a) / 0.5));
-    }
-  }
-
-  var count = 0;
-  for (i = 0; i < TERM.length; i++){
-    var l = TERM[i], on = t >= l.t;
-    l.el.classList.toggle("on", on); if (on) count++;
-    if (on && l.cmd !== undefined){
-      var n = Math.min(l.cmd.length, Math.floor((t - l.t - 0.2) / (l.t1 - l.t - 0.2) * l.cmd.length));
-      if (n < 0) n = 0;
-      var nextT = i < TERM.length-1 ? TERM[i+1].t : Infinity;
-      var cur = t < nextT && (n < l.cmd.length || t < l.t1 + 0.3 || i === TERM.length-1);
-      var key = n * 2 + (cur ? 1 : 0);
-      if (key !== l.key){
-        l.el.innerHTML = "$ <span class=\"cmd\">" + l.cmd.slice(0, n) + "</span>" + (cur ? "<span class=\"cur\"></span>" : "");
-        l.key = key;
-      }
-    }
-  }
-  if (count !== lastLines){ term.scrollTop = term.scrollHeight; lastLines = count; }
-
-  var c = chapterAt(t);
-  if (c !== lastCh){
-    capn.textContent = "Linux, scene 3: a target and a task · step " + (c + 1) + " of " + CH.length;
-    caph.textContent = CH[c][1]; capp.textContent = CH[c][2]; lastCh = c;
-    var fo = CH[c][3];
-    for (i = 0; i < focusable.length; i++) focusable[i].el.classList.toggle("dim", !!fo && fo.indexOf(focusable[i].id) < 0);
-  }
-  scrub.value = t;
-  timeEl.textContent = mmss(t) + " / " + mmss(DUR);
-}
-
-/* ---- transport ---- */
-var t = 0, playing = false, speed = 1, last = 0;
-function setPlaying(p){
-  playing = p;
-  playBtn.textContent = p ? "Pause" : (t >= DUR ? "Replay" : "Play");
-  if (p){ last = performance.now(); requestAnimationFrame(tick); }
-}
-function tick(now){
-  if (!playing) return;
-  t += Math.min(0.1, (now - last) / 1000) * speed; last = now;
-  if (t >= DUR){ t = DUR; render(t); setPlaying(false); return; }
-  render(t);
-  requestAnimationFrame(tick);
-}
-function seek(v){ t = Math.max(0, Math.min(DUR, v)); render(t); if (!playing) setPlaying(false); }
-function step(dir){
-  var c = chapterAt(t);
-  if (dir > 0) seek(c < CH.length-1 ? CH[c+1][0] : DUR);
-  else seek(t - CH[c][0] > 0.8 || c === 0 ? CH[c][0] : CH[c-1][0]);
-}
-playBtn.addEventListener("click", function(){ if (!playing && t >= DUR) t = 0; setPlaying(!playing); });
-document.getElementById("prev").addEventListener("click", function(){ step(-1); });
-document.getElementById("next").addEventListener("click", function(){ step(1); });
-document.getElementById("speed").addEventListener("click", function(){
-  speed = speed === 1 ? 2 : speed === 2 ? 0.5 : 1; this.textContent = (speed === 0.5 ? "½" : speed) + "×";
-});
-scrub.addEventListener("input", function(){ seek(parseFloat(scrub.value)); });
-document.addEventListener("keydown", function(e){
-  if (e.target === scrub || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === " "){ if (e.target.tagName === "BUTTON") return; e.preventDefault(); playBtn.click(); }
-  else if (e.key === "ArrowRight"){ e.preventDefault(); step(1); }
-  else if (e.key === "ArrowLeft"){ e.preventDefault(); step(-1); }
-});
-
-var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-if (still){ t = DUR; render(t); setPlaying(false); }
-else { render(0); setPlaying(true); }
-})();
+playScene({ duration: 80, chapters, terminal, routes, shots });
 </script>
 </body>
 </html>
