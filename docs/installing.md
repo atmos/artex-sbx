@@ -22,17 +22,18 @@ but in a login that began before. That last one catches a shared ssh connection 
 - ansible.builtin.meta: reset_connection
 ```
 
-Install the script into `~/.local/bin`. It is one file, and this needs no git:
+Install the script into `~/.local/bin`. It is one file, and this needs no git. It
+downloads the script and its checksum, stops if they don't match, and installs it:
 
 ```sh
-mkdir -p ~/.local/bin
-curl -fL -o ~/.local/bin/artex-sbx https://github.com/atmos/artex-sbx/releases/latest/download/artex-sbx
-chmod +x ~/.local/bin/artex-sbx
+cd "$(mktemp -d)"
+curl -fLO https://github.com/atmos/artex-sbx/releases/latest/download/artex-sbx
+curl -fLO https://github.com/atmos/artex-sbx/releases/latest/download/artex-sbx.sha256
+sha256sum -c artex-sbx.sha256 && install -Dm755 artex-sbx ~/.local/bin/artex-sbx
 ```
 
-That is the latest release, not whatever `main` holds today. Each release has an
-`artex-sbx.sha256` beside the script. To upgrade, download it again: the state folder
-is somewhere else and is not touched.
+That is the latest release, not whatever `main` holds today. To upgrade, run the same
+lines again: the state folder is somewhere else and is not touched.
 
 `artex-sbx version` says which one you have. From a clone, a symlink works too:
 `ln -s "$PWD/bin/artex-sbx" ~/.local/bin/artex-sbx`. If `~/.local/bin` is not on your
