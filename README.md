@@ -33,12 +33,6 @@ host. ARTEX can then talk only to the places you list.
 | Your model, e.g. a LiteLLM gateway | Yes, once you allow-list it |
 | The target you're testing | Yes, once it's on the allow-list and in the task's scope |
 
-> [!NOTE]
-> **This is new.** The firewall has been loaded into a real Linux kernel and tested
-> packet by packet, and the VM's first boot has been tested under emulation. But the whole script
-> hasn't yet run end to end on a Linux machine with KVM, so expect your first run to
-> turn up a few problems. [What was tested](docs/what-was-tested.md) has the details.
-
 ## Quick start
 
 You'll need:

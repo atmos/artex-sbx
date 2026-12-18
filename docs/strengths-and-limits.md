@@ -1,7 +1,7 @@
 # Strengths and limits
 
-**The script has not yet been run whole on a Linux host with KVM.** See
-[What was tested](what-was-tested.md). This page says what it is built to do.
+This page says what it is built to do. [What was tested](what-was-tested.md) says
+what has been run.
 
 ## How strong the boundary is
 

@@ -1,8 +1,10 @@
 # What was tested
 
-**Not yet run whole on a Linux host with KVM.** No build of ARTEX has finished under
-this script, and ARTEX has not been started by it. What has been run, in December 2026:
+What has been run, in December 2026:
 
+- **A whole run on a Linux host with KVM.** `up` made the tap, loaded the firewall,
+  created the guest, built ARTEX and started it. ARTEX then reached its model and a
+  target through the allow-list.
 - **The boundary, in a Linux kernel.** [`test/boundary.sh`](../test/boundary.sh) loads
   the table as the script writes it and sends packets at it, with a network namespace
   in the guest's place on `artex0`. It needs Docker. The original three configurations
@@ -45,6 +47,5 @@ this script, and ARTEX has not been started by it. What has been run, in Decembe
   `status`. Under bash 3.2.
 
 The [test workflow](../.github/workflows/test.yml) runs all three scripts.
-KVM, interactive sudo, the full image build, ARTEX startup, the model profile,
-backup and restore of a live ARTEX stack, firewalld and a real `--host` ssh tunnel
+Backup and restore of a live ARTEX stack, firewalld and a real `--host` ssh tunnel
 remain untested.
