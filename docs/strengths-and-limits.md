@@ -56,7 +56,7 @@ Limits of the boundary:
   [Sending limits](commands.md#sending-limits).
 - **x86_64 only.** A Linux host on arm64 is not built yet.
 - **Changing the allow-list needs sudo each time.**
-- **`state/seed.iso` holds the guest's ssh host key.** It is in a folder only you can
+- **`state/seed.iso` holds the guest's ssh host key.** It is in a directory only you can
   read, like `ssh.key` beside it.
 
 Limits of running ARTEX this way:

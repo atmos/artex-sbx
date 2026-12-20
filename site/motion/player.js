@@ -48,7 +48,7 @@ function playScene({ duration, chapters, terminal, routes, shots }) {
   }
 
   const names = {
-    start: "artex-sbx up", folder: "State folder", "f-env": "artex.env", "f-allow": "allow-list",
+    start: "artex-sbx up", folder: "State directory", "f-env": "artex.env", "f-allow": "allow-list",
     "f-pol": "guest.nft", "f-names": "Host DNS", env: "Guest .env", hosts: "/etc/hosts",
     guest: "Guest", docker: "Docker", artex: "ARTEX", pg: "PostgreSQL", runner: "Runner",
     task: "Task 7", worker: "Worker", proxy: "Egress proxy", browser: "Browser",

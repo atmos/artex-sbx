@@ -22,7 +22,7 @@
   </div>
 
   <div class="diawrap">
-  <svg id="dia" viewBox="0 0 1200 470" role="img" aria-label="Architecture diagram: this Linux host, the state folder, the kernel's firewall, the tap, the guest and what is outside">
+  <svg id="dia" viewBox="0 0 1200 470" role="img" aria-label="Architecture diagram: this Linux host, the state directory, the kernel's firewall, the tap, the guest and what is outside">
     <!-- outside -->
     <text class="t-lbl f" data-f="outside" x="1010" y="36">OUTSIDE THIS HOST</text>
     <g class="f" data-f="trunk">
@@ -54,10 +54,10 @@
       <text class="t-lbl" x="34" y="42">THIS LINUX HOST</text>
     </g>
 
-    <!-- state folder -->
+    <!-- state directory -->
     <g class="f" data-f="folder">
       <rect class="box" x="40" y="60" width="250" height="218"/>
-      <text class="t-ttl" x="52" y="80">STATE FOLDER</text>
+      <text class="t-ttl" x="52" y="80">STATE DIRECTORY</text>
       <text class="t-tiny" x="52" y="91">~/.local/state/artex-sbx</text>
     </g>
     <g class="f" data-f="f-allow">
@@ -221,7 +221,7 @@ const chapters = [
   [21,  "Nothing in the guest changes.", "The guest holds no copy of the rules and runs no relay. It sends packets at its default route, as it would on any network, and the host decides."],
   [25,  "Check it from the guest.", "The test connects from inside the guest. The model's port opens. An address that is not on the allow-list does not."],
   [32.5,"ARTEX still has the old settings.", "The path is open, but ARTEX's copy of artex.env says there is no model."],
-  [36.6,"Restart copies artex.env into the guest.", "It travels over the ssh connection the script already has. No folder is shared to carry it."],
+  [36.6,"Restart copies artex.env into the guest.", "It travels over the ssh connection the script already has. No directory is shared to carry it."],
   [39,  "ARTEX and its runner are recreated.", "They come back with the new settings. PostgreSQL keeps running, so ARTEX's data is untouched."],
   [44.4,"ARTEX can reach the model gateway.", "The request crosses artex0. The host firewall matches 192.168.1.20 and TCP port 4000, then forwards the request to the gateway."],
   [49,  "Everything else is still dropped.", "Another port on the same host, the rest of your LAN, the public web: none of them is in the set. The host's own services are behind the input chain."],
@@ -261,7 +261,7 @@ const routes = {
 const shots = [
   {at:0, kind:"deny", label:"Blocked", show:"artex eth tap gate", path:"drop",
     moves:[[1,2.1],[2.8,3.9]]},
-  {at:4, kind:"file", label:"Model settings", show:"f-env", flow:"State folder → artex.env"},
+  {at:4, kind:"file", label:"Model settings", show:"f-env", flow:"State directory → artex.env"},
   {at:10.5, kind:"file", label:"Add entry", show:"f-allow", flow:"allow-list → 192.168.1.20:4000"},
   {at:16, kind:"file", label:"Write rules", show:"f-allow f-pol"},
   {at:18, kind:"file", label:"Apply rules", show:"f-pol polwire gate", flow:"guest.nft → Host firewall",

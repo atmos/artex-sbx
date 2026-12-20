@@ -88,7 +88,7 @@ ul{padding:0;list-style:none}
 <li class="thing"><div><h3>Dev servers and databases on localhost</h3><p>What the guest sends at the host itself is dropped.</p></div><span class="light">BLOCKED</span></li>
 <li class="thing"><div><h3>The office or home network</h3><p>Private addresses are refused unless you allow-list one.</p></div><span class="light">BLOCKED</span></li>
 <li class="thing"><div><h3>Hosts behind your VPN</h3><p>Same rule: one is reachable only if you put it on the allow-list.</p></div><span class="light">BLOCKED</span></li>
-<li class="thing"><div><h3>Your files, repos and keys</h3><p>No folder of the host is mounted in the guest.</p></div><span class="light">NOT SHARED</span></li>
+<li class="thing"><div><h3>Your files, repos and keys</h3><p>No directory of the host is mounted in the guest.</p></div><span class="light">NOT SHARED</span></li>
 <li class="thing"><div><h3>Isolated Docker</h3><p>ARTEX gets its own Docker inside the guest. Yours is untouched.</p></div><span class="light">SEPARATE</span></li>
 <li class="thing"><div><h3>The public internet</h3><p>Refused too, until you allow-list a host.</p></div><span class="light">BLOCKED</span></li>
 <li class="thing on"><div><h3>Your LiteLLM gateway</h3><p>ARTEX reaches its models through it: one host and one port, allow-listed by you.</p></div><span class="light">OPEN</span></li>

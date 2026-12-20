@@ -95,7 +95,7 @@ artex-sbx restore state/backups/artex-<time>.tgz
 A backup is one `.tgz` file holding:
 
 - a `pg_dump` of ARTEX's database,
-- ARTEX's `data/`, `keys/` and `skills/` folders,
+- ARTEX's `data/`, `keys/` and `skills/` directories,
 - your `allow-list` and `artex.env`.
 
 `--cold` stops the panel and runner before dumping the database and reading the
@@ -153,5 +153,5 @@ Every command works this way. A few things to know:
   when the command exits. Otherwise the path is one on the far machine and the
   original file stays there.
 - **Settings** in your shell (`ARTEX_SBX_UP_KBIT` and the like) go along, except the
-  state folder and `ARTEX_SBX_BIND`, which are about this machine.
+  state directory and `ARTEX_SBX_BIND`, which are about this machine.
 - **`down`** also closes this machine's tunnel.

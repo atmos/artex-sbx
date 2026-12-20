@@ -2,7 +2,7 @@
 
 | Variable | Default | What it sets |
 | --- | --- | --- |
-| `ARTEX_SBX_STATE` | `~/.local/state/artex-sbx`, or the checkout's `state/` if it has one | The state folder |
+| `ARTEX_SBX_STATE` | `~/.local/state/artex-sbx`, or the checkout's `state/` if it has one | The state directory |
 | `ARTEX_SBX_MEMORY_MB`, `_CPUS` | 24576, 6 | The guest's memory and processors, read at every start. A host with less than 32 GB or fewer than 6 processors gives the guest half its memory and all its processors |
 | `ARTEX_SBX_DISK_GB` | 36 | The guest's disk. Fixed when the guest is made |
 | `ARTEX_SBX_SUBNET` | `192.168.161` | The network on the tap: `.1` is the guest, `.2` the host. Fixed when the guest is made: `up` refuses a guest that was made on another one |

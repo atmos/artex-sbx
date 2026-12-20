@@ -29,11 +29,13 @@ downloads the script and its checksum, stops if they don't match, and installs i
 cd "$(mktemp -d)"
 curl -fLO https://github.com/atmos/artex-sbx/releases/latest/download/artex-sbx
 curl -fLO https://github.com/atmos/artex-sbx/releases/latest/download/artex-sbx.sha256
-sha256sum -c artex-sbx.sha256 && install -Dm755 artex-sbx ~/.local/bin/artex-sbx
+if command -v sha256sum >/dev/null; then sha256sum -c artex-sbx.sha256
+else shasum -a 256 -c artex-sbx.sha256; fi &&
+  mkdir -p ~/.local/bin && install -m 755 artex-sbx ~/.local/bin/artex-sbx
 ```
 
 That is the latest release, not whatever `main` holds today. To upgrade, run the same
-lines again: the state folder is somewhere else and is not touched.
+lines again: the state directory is somewhere else and is not touched.
 
 `artex-sbx version` says which one you have. From a clone, a symlink works too:
 `ln -s "$PWD/bin/artex-sbx" ~/.local/bin/artex-sbx`. If `~/.local/bin` is not on your
@@ -56,7 +58,7 @@ whatever you would give ssh: a host name, `user@host`, or a `Host` from your
 Install the packages above on the remote Linux host. On your local machine, you
 only need the script and ssh. Each time you run a command, the script updates
 `~/.cache/artex-sbx/artex-sbx` on the remote host if the copy there differs,
-then runs it. The state folder, the guest and the firewall are on the remote host.
+then runs it. The state directory, the guest and the firewall are on the remote host.
 Your local machine keeps two ssh control sockets and the tunnel's ports in `state/hosts/`.
 
 Run it from a terminal. If sudo on the far machine needs a password, it asks for it

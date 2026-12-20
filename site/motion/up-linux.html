@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>First up on Linux, animated</title>
-<meta name="description" content="Follow the first artex-sbx up from the state folder to a running guest on a Linux host.">
+<meta name="description" content="Follow the first artex-sbx up from the state directory to a running guest on a Linux host.">
 <meta name="color-scheme" content="dark">
 <link rel="stylesheet" href="player.css">
 </head>
@@ -21,7 +21,7 @@
   </div>
 
   <div class="diawrap">
-  <svg id="dia" viewBox="0 0 1200 470" role="img" aria-label="Architecture diagram: this Linux host, the state folder, the kernel's firewall, the tap, the guest and what is outside">
+  <svg id="dia" viewBox="0 0 1200 470" role="img" aria-label="Architecture diagram: this Linux host, the state directory, the kernel's firewall, the tap, the guest and what is outside">
     <!-- outside -->
     <text class="t-lbl f" data-f="outside" x="1010" y="36">OUTSIDE THIS HOST</text>
     <g class="f" data-f="trunk"><g class="n" data-on="8.6-">
@@ -65,10 +65,10 @@
       <text class="t-mono t-dim" x="420" y="48">the host's own curl, checksum pinned</text>
     </g></g>
 
-    <!-- state folder -->
+    <!-- state directory -->
     <g class="f" data-f="folder"><g class="n" data-on="3.2-">
       <rect class="box" x="40" y="60" width="250" height="218"/>
-      <text class="t-ttl" x="52" y="80">STATE FOLDER</text>
+      <text class="t-ttl" x="52" y="80">STATE DIRECTORY</text>
       <text class="t-tiny" x="52" y="91">~/.local/state/artex-sbx</text>
       <g class="t-tiny">
         <text class="n" data-on="13.0-" x="162" y="69" style="fill:var(--text)">guest.qcow2</text>
@@ -226,12 +226,12 @@
 const SF = "~/.local/state/artex-sbx";
 
 const chapters = [
-  [0,   "Start the sandbox.", "Run artex-sbx up on the Linux host. The script will create the state folder, load the firewall rules and start the guest."],
-  [3.2, "A folder for its state.", "It makes one folder outside the checkout, with an empty allow-list and artex.env for the model."],
+  [0,   "Start the sandbox.", "Run artex-sbx up on the Linux host. The script will create the state directory, load the firewall rules and start the guest."],
+  [3.2, "A directory for its state.", "It makes one directory outside the checkout, with an empty allow-list and artex.env for the model."],
   [5.5, "The rules are written first.", "Before anything runs, the script writes the firewall rules from the allow-list. The allow-list is empty, so the set of allowed addresses is empty."],
   [7.6, "The kernel takes them.", "With sudo, the script loads the rules before creating the tap device. Whatever arrives on that tap is dropped unless its address and port are in the set."],
   [10.4,"The host fetches the guest's disk.", "A pinned Ubuntu image, downloaded by the host itself. The guest does not exist yet."],
-  [12.8,"A guest is made.", "A virtual machine with its own kernel and disk. No folder of the host is mounted in it."],
+  [12.8,"A guest is made.", "A virtual machine with its own kernel and disk. No directory of the host is mounted in it."],
   [15,  "The guest starts on the tap.", "QEMU runs it as you, with KVM. Its one network card is the tap, so every packet the guest sends arrives at the host's kernel and nowhere else."],
   [18.5,"It reaches nothing, the host included.", "The forward chain drops what the guest sends outward. The input chain drops what it sends at the host itself."],
   [24,  "The build window opens.", "Building ARTEX needs the public web. One set element opens public addresses on ports 80 and 443, and the kernel removes it after 90 minutes whether the script is running or not."],
@@ -289,11 +289,11 @@ const routes = {
 const shots = [
   {at:0, kind:"info", label:"Linux host", show:"start"},
   {at:3.2, kind:"file", label:"Create files", show:"folder f-allow f-env", key:"folder",
-    flow:"State folder → allow-list + artex.env", view:"folder"},
+    flow:"State directory → allow-list + artex.env", view:"folder"},
   {at:5.5, kind:"file", label:"Write rules", show:"f-allow f-pol"},
   {at:7.6, kind:"file", label:"Apply rules", show:"f-pol polwire tap gate", flow:"guest.nft → Host firewall",
     path:"pol", moves:[[8.1,8.6]]},
-  {at:10.4, kind:"file", label:"Download", show:"web dl folder", flow:"Ubuntu image → State folder",
+  {at:10.4, kind:"file", label:"Download", show:"web dl folder", flow:"Ubuntu image → State directory",
     view:"all", path:"dl", moves:[[10.7,12.4]]},
   {at:12.8, kind:"info", label:"Disk image", show:"folder guest"},
   {at:15, kind:"info", label:"Network", show:"eth tap gate"},
