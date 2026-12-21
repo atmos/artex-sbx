@@ -22,6 +22,37 @@ but in a login that began before. That last one catches a shared ssh connection 
 - ansible.builtin.meta: reset_connection
 ```
 
+## On VMware
+
+The script does not run on VMware itself. It runs in an x86_64 Linux virtual machine
+that VMware runs, and that machine is the host: install the packages above in it. It
+has `/dev/kvm` only when nested virtualization is on for it. Shut it down, turn the
+setting on, and start it again:
+
+- **Workstation:** Settings > Processors > Virtualize Intel VT-x/EPT or AMD-V/RVI.
+- **Fusion, on an Intel Mac:** Settings > Processors & Memory > Advanced options >
+  Enable hypervisor applications in this virtual machine.
+- **ESXi:** Edit Settings > CPU > Expose hardware assisted virtualization to the
+  guest OS.
+- **Any of them:** `vhv.enable = "TRUE"` in the machine's `.vmx` file.
+
+`up` names these settings when `/dev/kvm` is missing for this reason. The guest gets
+6 processors and 24 GB when the machine has 6 and 32 GB, and otherwise all its
+processors and half its memory: see [settings](settings.md). Its disk is 36 GB, so
+leave room for that beside the machine's own system. From your own machine, `--host`
+runs the commands in it: see below.
+
+Two cases do not work:
+
+- **Fusion on an Apple silicon Mac.** It runs arm64 guests only, and this is x86_64
+  only.
+- **Workstation on Windows with Hyper-V or Memory Integrity on.** Workstation then
+  says VT-x is not supported on this platform. Turn both off and restart Windows.
+
+This has not been run on VMware yet.
+
+## The script
+
 Install the script into `~/.local/bin`. It is one file, and this needs no git. It
 downloads the script and its checksum, stops if they don't match, and installs it:
 
