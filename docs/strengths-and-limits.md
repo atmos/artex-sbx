@@ -16,7 +16,7 @@ enforces.
 | Needs | sudo, for the tap and for every load of the table. QEMU itself runs as you |
 | If its own parts go | Table gone: a routing rule keeps the guest's packets from being routed anywhere, but the host's own ports are then open to the guest. QEMU gone: the guest is gone |
 | Built on | nftables, a tap device and KVM. All current, none deprecated |
-| Record of drops | Counts in the kernel, by address and port, since the table was last loaded. No log file |
+| Record of drops | Counts in the kernel, by address and port, since the table was last loaded, and lines in the host's kernel log |
 | The host's own services | Dropped by the same table, on any of the host's addresses |
 
 ## Limits
@@ -49,8 +49,10 @@ Limits of the boundary:
   ufw). It only warns about firewalld.
 - **It turns IPv4 forwarding on** if the host had it off, for as long as the guest is
   up. The table drops everything forwarded that is not the guest's.
-- **There is no log.** The kernel counts drops by address and port, and each allow-list
-  change starts the counts again. Nothing records an allowed connection.
+- **The connection log is not complete under load.** It has a top rate, so a guest that
+  opens connections fast enough can keep some out of it. It has addresses and ports,
+  not names or contents, and the host's journal decides how long it is kept. See
+  [The connection log](commands.md#the-connection-log).
 - **The sending limits are coarse.** Whole packets are counted, a budget is a bucket,
   and every load of the table starts the buckets full. See
   [Sending limits](commands.md#sending-limits).

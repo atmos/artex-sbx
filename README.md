@@ -30,6 +30,7 @@ A target also has to be in the ARTEX task's scope.
 ```sh
 artex-sbx status                 # what's running
 artex-sbx logs --denied          # what was blocked
+artex-sbx logs --connections     # every connection, allowed or blocked
 artex-sbx backup                 # everything to one file; `restore <file>` to load it
 artex-sbx down                   # stop the VM
 artex-sbx --host linux-box up    # run on another machine over ssh

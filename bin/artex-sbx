@@ -61,6 +61,7 @@ IMAGE_SHA256="04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94"
 # The tap, and the small network on it.
 TAP="artex0"
 NFT_TABLE="artex_sandbox"
+LOG_TAG="artex-sbx"                             # what the table's lines in the kernel log start with
 SUBNET="${ARTEX_SBX_SUBNET:-192.168.161}"
 GUEST_IP="$SUBNET.1"                          # the guest's one card
 HOST_IP="$SUBNET.2"                           # this host's end of the tap
@@ -889,7 +890,10 @@ write_policy() {
     echo "    iifname @window fib daddr type != local ip daddr != { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } tcp dport { 80, 443 } goto sent"
     echo "    goto denied"
     echo "  }"
+    echo "  # The log has a rate of its own, so a flood cannot fill the host's disk. What is"
+    echo "  # over it is still dropped and still counted in the set tried."
     echo "  chain denied {"
+    echo "    limit rate 10/second burst 100 packets log prefix \"$LOG_TAG blocked: \" level info"
     echo "    meta l4proto { tcp, udp } update @tried { ip daddr . th dport } drop"
     echo "    counter drop"
     echo "  }"
@@ -898,9 +902,15 @@ write_policy() {
     [ "$UP_KBIT" = 0 ] || echo "    limit rate over $((UP_KBIT * 125)) bytes/second burst $((UP_KBIT * 125)) bytes counter drop comment \"the rate: all connections together\""
     printf '%s' "$owns" | awk '!seen[$1 " " $2]++' | while read -r a port own; do
       [ "$own" = 0 ] || echo "    ip daddr $a tcp dport $port $(budget_limit "$own") counter drop comment \"its own budget: $own MB an hour\""
-      echo "    ip daddr $a tcp dport $port accept"
+      echo "    ip daddr $a tcp dport $port goto passed"
     done
     [ "$UP_HOUR_MB" = 0 ] || echo "    update @spent { ip daddr . th dport $(budget_limit "$UP_HOUR_MB") } counter drop comment \"the budget: $UP_HOUR_MB MB an hour to one address:port\""
+    echo "    goto passed"
+    echo "  }"
+    echo "  # On its way. A new connection is logged, up to a rate; the counter has the rest."
+    echo "  chain passed {"
+    echo "    ct state new limit rate over 50/second burst 1000 packets counter accept comment \"let through, but too many at once to log\""
+    echo "    ct state new log prefix \"$LOG_TAG allowed: \" level info"
     echo "    accept"
     echo "  }"
     echo "}"
@@ -1461,6 +1471,7 @@ cmd_up() {
     echo "  allow-list: $(al_count) entries ($CTL network-allow-list list)"
   fi
   echo "  logs: $CTL logs -f     what was dropped: $CTL logs --denied"
+  echo "  every connection, let through or blocked: $CTL logs --connections"
 }
 
 cmd_down() {
@@ -1521,17 +1532,37 @@ cmd_status() {
   fi
 }
 
-# What the kernel dropped. It keeps counts, not a log: where to, and how many packets,
+# What the kernel dropped, as counts: where to, and how many packets,
 # since the table was last loaded (every allow-list change loads it again).
 show_denied() {
   boundary_there || { echo "the firewall is not loaded: nothing is counted"; return 0; }
-  [ "$2" != yes ] || warn "-f is not for this: the kernel keeps counts, not a log"
+  [ "$2" != yes ] || warn "-f is not for this, which is counts. For a log: $CTL logs --connections -f"
   local out
   out="$(root nft list set inet "$NFT_TABLE" tried)" || die "the tap $TAP is there but table inet $NFT_TABLE is not: $CTL up"
   echo "Where the guest tried to go and was dropped (packets, address:port), as this host's kernel"
   echo "has counted since table inet $NFT_TABLE was last loaded:"
   printf '%s\n' "$out" | tr ',{}' '\n\n\n' | awk '$2 == "." { n = 0; for (i = 4; i < NF; i++) if ($i == "packets") n = $(i + 1); printf "%8d  %s:%s\n", n, $1, $3 }' \
     | sort -rn | head -n "$1" | awk '{ print "  " $0 } END { if (!NR) print "  nothing" }'
+}
+
+# The kernel's log, from every boot the journal still has. Arguments go to journalctl.
+kernel_log() { root journalctl -q --no-pager -o short-iso _TRANSPORT=kernel "$@"; }
+# The table's lines in it, as: time, allowed or blocked, protocol, address:port. An ICMP
+# error quotes another packet's header in brackets, which the guest can make up: only
+# what comes before a bracket is read.
+connection_lines() {
+  local head="^([^ ]+) .*kernel: (\\[[^]]*\\] )?$LOG_TAG (allowed|blocked): IN=$TAP OUT=[^ ]* (MAC=[^ ]* )?SRC=[^ ]+ DST=([^ ]+) [^[]*"
+  sed -u -nE \
+    -e "s/${head}PROTO=(TCP|UDP) SPT=[0-9]+ DPT=([0-9]+) .*/\\1  \\3  \\6  \\5:\\7/p;t" \
+    -e "s/${head}PROTO=([^ ]+).*/\\1  \\3  \\6  \\5/p"
+}
+show_connections() { # show_connections <lines> <follow>
+  have journalctl || die "this reads the kernel's log with journalctl, which is not here. The lines are in the kernel's log, marked $LOG_TAG: sudo dmesg"
+  local out
+  out="$(kernel_log | connection_lines | tail -n "$1")" || die "could not read the kernel's log"
+  if [ -n "$out" ]; then printf '%s\n' "$out"
+  elif [ "$2" != yes ]; then echo "no connection is in the kernel's log"; fi
+  [ "$2" != yes ] || kernel_log -f -n 0 | connection_lines
 }
 
 cmd_logs() {
@@ -1547,7 +1578,8 @@ cmd_logs() {
       --egress) what=egress; case "${2:-}" in ""|-*) ;; *) task="$2"; shift ;; esac ;;
       --worker) what=worker; shift; task="${1:?--worker needs a task id}" ;;
       --denied) what=denied ;;
-      *) die "usage: $CTL logs [-f] [-n lines] [--runner | --db | --all | --tasks | --egress [task] | --worker <task> | --denied]" ;;
+      --connections) what=connections ;;
+      *) die "usage: $CTL logs [-f] [-n lines] [--runner | --db | --all | --tasks | --egress [task] | --worker <task> | --denied | --connections]" ;;
     esac
     shift
   done
@@ -1555,6 +1587,8 @@ cmd_logs() {
   init_state
   if [ "$what" = denied ]; then
     show_denied "$lines" "$follow"
+  elif [ "$what" = connections ]; then
+    show_connections "$lines" "$follow"
   else
     need_guest
     if [ "$follow" = yes ] && [ -t 0 ]; then gssh_t "$(remote "$G_COMMON$G_LOGS" "$what" "$lines" yes "$task")"
@@ -1862,6 +1896,7 @@ $CTL $CTL_VERSION: ARTEX $ARTEX_REF, whole, in a QEMU guest on a Linux host
        --egress [task]                  a task's egress-proxy audit (the newest task's)
        --worker <task>                  a task's worker container
        --denied                         what the kernel dropped: where to, how often (sudo)
+       --connections                    each connection let through or blocked, with its time (sudo)
   $CTL shell [command...]  a shell in the guest, in ARTEX's checkout
   $CTL psql                psql on ARTEX's database
   $CTL backup [--cold] [f] database, data, keys, skills, allow-list: one file

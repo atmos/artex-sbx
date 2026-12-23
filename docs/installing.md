@@ -76,7 +76,8 @@ PATH, add it in your shell's profile.
 
 The script runs as you, and asks for sudo at these steps: making
 the tap and loading the rules (`up`, `setup`), every allow-list change while the
-guest is up, `network-allow-list show`, `logs --denied`, and removing the tap and the
+guest is up, `network-allow-list show`, `logs --denied`,
+`logs --connections`, and removing the tap and the
 rules (`down`, `destroy`). Each step says `sudo:` before it runs. Nothing is installed
 as root and nothing is left to start at boot.
 

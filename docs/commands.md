@@ -25,7 +25,8 @@ Logs:
 | `logs --tasks` | Tasks that have an egress audit, and tasks running now |
 | `logs --egress [task]` | A task's egress audit. Without a task, the newest one |
 | `logs --worker <task>` | A task's worker container |
-| `logs --denied` | Where the guest tried to go and how many packets were dropped, as the kernel counted since the table was last loaded (sudo). There is no log file, and `-f` does nothing |
+| `logs --denied` | Where the guest tried to go and how many packets were dropped, as the kernel counted since the table was last loaded (sudo). These are counts, so `-f` does nothing |
+| `logs --connections` | Each connection the guest opened and each packet that was blocked: time, `allowed` or `blocked`, protocol, address and port (sudo). See [The connection log](#the-connection-log) |
 
 The allow-list:
 
@@ -71,6 +72,33 @@ How the kernel counts:
   limit.
 - **Every load starts the buckets full.** An allow-list change loads the table again,
   and so does `up`.
+
+## The connection log
+
+```sh
+artex-sbx logs --connections -n 100
+artex-sbx logs --connections -f
+```
+
+```
+2026-12-23T10:00:00+00:00  allowed  TCP  192.168.1.20:4000
+2026-12-23T10:00:04+00:00  blocked  TCP  9.9.9.9:443
+```
+
+The table writes these lines to the host's kernel log, and the command reads them back
+from the systemd journal. The guest cannot edit them. Unlike the counts in
+`logs --denied`, they stay after an allow-list change and after `down`.
+
+- **`allowed` means the firewall let it through,** not that the other end answered. An
+  attempt nobody answers is sent again, and can be logged again.
+- **`blocked` is one line a packet.** A program that keeps trying makes several.
+- **There is a most it will log:** 50 allowed connections a second after a burst of
+  1000, and 10 blocked packets a second after a burst of 100. What is over that is
+  let through or dropped just the same. `network-allow-list show` counts the allowed
+  ones that were not logged, and `logs --denied` counts every blocked TCP and UDP packet.
+- **What a sending limit drops is not logged.** `network-allow-list show` counts it.
+- **How long it is kept is up to the host's journal.** Some hosts keep it in memory
+  only, and it is gone after a reboot. `backup` does not include it.
 
 ## The build window
 

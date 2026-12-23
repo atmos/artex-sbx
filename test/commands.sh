@@ -49,6 +49,24 @@ echo "ok    setup requires a successful stop and a closed firewall"
 )
 echo "ok    a missing or failed connection test cannot pass"
 
+(
+  have() { :; }
+  if ! sed --version >/dev/null 2>&1; then sed() { [ "$1" != -u ] || shift; command sed "$@"; }; fi
+  pre="2026-12-23T10:00:00+0000 box kernel: artex-sbx"
+  kernel_log() {
+    echo "2026-12-23T10:00:00+0000 box kernel: usb 1-1: new device"
+    echo "$pre allowed: IN=artex0 OUT=eth0 MAC=52:54 SRC=192.168.161.1 DST=10.0.0.5 LEN=60 TOS=0x00 PREC=0x00 TTL=63 ID=1 DF PROTO=TCP SPT=40000 DPT=443 WINDOW=64240 RES=0x00 SYN URGP=0 MARK=0xa7e0 "
+    echo "$pre blocked: IN=artex0 OUT=eth0 MAC=52:54 SRC=192.168.161.1 DST=10.0.0.6 LEN=60 TTL=63 ID=1 PROTO=ICMP TYPE=3 CODE=3 [SRC=1.1.1.1 DST=10.0.0.5 LEN=60 PROTO=TCP SPT=1 DPT=443 WINDOW=0 ] "
+  }
+  want="2026-12-23T10:00:00+0000  allowed  TCP  10.0.0.5:443
+2026-12-23T10:00:00+0000  blocked  ICMP  10.0.0.6"
+  [ "$(show_connections 40 no)" = "$want" ] || die "connection log: $(show_connections 40 no)"
+  [ "$(show_connections 1 no)" = "${want#*$'\n'}" ] || die "connection log: -n is not kept to"
+  kernel_log() { return 1; }
+  expect_failure "could not read" show_connections 40 no
+)
+echo "ok    the connection log shows the table's lines only, and a failed read is an error"
+
 # Run the actual guest scripts in a scratch home. Use real tar files and stand
 # in for Docker so that failures can be triggered at each stage.
 mkdir -p "$workdir/guest/artex/data"

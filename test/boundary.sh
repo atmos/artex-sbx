@@ -15,6 +15,15 @@ set -u
 if [ ! -f /.dockerenv ] || [ -z "${BOUNDARY_HOST:-}" ]; then
   here="$(cd "$(dirname "$0")/.." && pwd)"
   rc=0
+  # The kernel logs for its first network namespace only, and a container is in another.
+  # Turn that on for the run, then put it back.
+  log_all() {
+    docker run --rm --privileged --network host ubuntu:24.04 \
+      sh -c 'f=/proc/sys/net/netfilter/nf_log_all_netns; cat $f && echo "$1" > $f' sh "$1"
+  }
+  log_was="$(log_all 1)" || { echo "could not turn on firewall logging for containers"; exit 9; }
+  trap 'log_all "$log_was" >/dev/null' EXIT
+  trap 'exit 130' INT TERM
   for kind in ${BOUNDARY_KINDS:-forwards no-forwarding iptables-drop strict-rp-filter loose-rp-filter}; do
     echo "=== a host that: $kind"
     docker run --rm --privileged -e BOUNDARY_HOST="$kind" -v "$here:/repo:ro" ubuntu:24.04 \
@@ -55,9 +64,43 @@ ip -n lan route add default via 10.9.9.1
 ip netns exec lan sh -c 'nc -lk 4000 >/tmp/sink 2>/dev/null & nc -lk 4001 >/dev/null 2>&1 &'
 nc -lk 8000 >/dev/null 2>&1 &
 
+# Keep the public-address probes inside the container. Give even the blocked
+# ports a listener so a missing service cannot look like a firewall drop.
+(
+  set -e
+  ip netns add wan
+  ip link add wan0 type veth peer name eth0 netns wan
+  ip addr add 10.9.10.1/30 dev wan0
+  ip link set wan0 up
+  ip -n wan addr add 10.9.10.2/30 dev eth0
+  ip -n wan link set eth0 up
+  ip -n wan link set lo up
+  ip -n wan route add default via 10.9.10.1
+  for addr in 9.9.9.9 1.1.1.1 8.8.8.8; do
+    ip -n wan addr add "$addr/32" dev lo
+    ip route add "$addr/32" via 10.9.10.2 dev wan0
+  done
+) || exit 9
+for port in 443 53 853; do
+  ip netns exec wan nc -4lk "$port" >/dev/null &
+done
+
 # shellcheck disable=SC1091
 source /tmp/artex-sbx-lib
 set +e +u +o pipefail
+# No journal runs here. The kernel's own log has the lines, in the journal's shape. It is
+# shared with other containers, so only what came after this run began is read.
+echo "artex-sbx test $$ $BOUNDARY_HOST begins" > /dev/kmsg
+have journalctl || journalctl() { :; }
+kernel_log() {
+  dmesg --time-format iso | awk -v m="artex-sbx test $$ $BOUNDARY_HOST begins" 'index($0, m) { n = NR } { l[NR] = $0 } END { for (i = n + 1; i <= NR; i++) print l[i] }' \
+    | sed 's/^\([^ ]*\) /\1 host kernel: /'
+}
+logged() { # logged <yes|no> <text> <what>
+  local got=no
+  show_connections 100000 no | grep -qE "  $2\$" && got=yes
+  if [ "$got" = "$1" ]; then ok "$3"; else bad "$3: '$2' in the log is $got, not $1"; fi
+}
 quiet() { "$@" 2>&1 | sed 's/^/      /'; }
 
 quiet eval 'init_state; cmd_allow_list add 10.9.9.9:4000 sink'
@@ -76,6 +119,13 @@ ip -n guest addr add "$GUEST_IP/30" dev eth0; ip -n guest link set eth0 up; ip -
 ip -n guest route add default via "$HOST_IP"
 ip netns exec guest sh -c 'nc -lk 22 >/dev/null 2>&1 &'
 sleep 1
+
+for endpoint in 9.9.9.9:443 9.9.9.9:853 1.1.1.1:53 1.1.1.1:443 8.8.8.8:53; do
+  nc -4z -w 2 "${endpoint%:*}" "${endpoint##*:}" || {
+    echo "test listener unreachable from host: $endpoint" >&2
+    exit 9
+  }
+done
 
 mine="$(ip -4 -o addr show eth0 | awk '{ print $4 }' | cut -d/ -f1)"
 fails=0
@@ -119,6 +169,14 @@ if [ "$BOUNDARY_HOST" = no-forwarding ]; then
     || bad "this host forwards for the local network now"
 fi
 
+echo "  the connection log"
+logged yes "allowed  TCP  10\.9\.9\.9:4000" "a connection let through is logged"
+logged yes "blocked  TCP  10\.9\.9\.9:4001" "a blocked port is logged"
+logged yes "blocked  TCP  10\.9\.9\.1:8000" "a blocked host service is logged"
+logged yes "blocked  ICMP  10\.9\.9\.9" "a blocked ping is logged"
+logged no  "allowed  TCP  10\.9\.9\.9:4001" "a blocked port is not logged as allowed"
+logged no  "blocked  TCP  10\.9\.9\.9:4000" "a connection let through is not logged as blocked"
+
 echo "  the sending limits"
 before="$(sunk)"; head -c 5000000 /dev/zero | ip netns exec guest timeout 4 nc 10.9.9.9 4000; sleep 1
 between $(( $(sunk) - before )) 350000 1000000 "4 seconds at 1000 kbit/s"
@@ -132,6 +190,8 @@ between $(( $(sunk) - before )) 800000 1100000 "3 MB sent under a default budget
 echo "  an entry removed"
 cmd_allow_list rm 10.9.9.9:4000 >/dev/null 2>&1
 expect blocked 10.9.9.9 4000 "removed"
+logged yes "allowed  TCP  10\.9\.9\.9:4000" "the log outlives a change to the allow-list"
+logged yes "blocked  TCP  10\.9\.9\.9:4000" "the removed entry is logged as blocked"
 
 echo "  the build window"
 ( write_policy build; load_rules ) 2>&1 | sed 's/^/      /'
