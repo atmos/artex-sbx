@@ -2,9 +2,9 @@
 
 What has been run, in December 2026:
 
-- **A whole run on a Linux host with KVM.** `up` made the tap, loaded the firewall,
-  created the guest, built ARTEX and started it. ARTEX then reached its model and a
-  target through the allow-list.
+- **A whole run on a Linux host with KVM.** Before the v0.7.3 upgrade, `up` made
+  the tap, loaded the firewall, created the guest, built ARTEX and started it.
+  ARTEX then reached its model and a target through the allow-list.
 - **The boundary, in a Linux kernel.** [`test/boundary.sh`](../test/boundary.sh) loads
   the table as the script writes it and sends packets at it, with a network namespace
   in the guest's place on `artex0`. It needs Docker. The original three configurations
@@ -27,7 +27,8 @@ What has been run, in December 2026:
   temporary state and stand-ins for the guest, sudo, Docker and ssh. It checks
   build failures, incomplete connection tests, cold backup ordering, allow-list
   imports, deletion without a backup and remote restore cleanup. It ran with
-  Bash 3.2 and on Ubuntu 24.04.
+  Bash 3.2 and on Ubuntu 24.04. The v0.7.3 model selection and backup manifest
+  checks ran with Bash 3.2.
 - **Backup and restore with PostgreSQL 16.** [`bash test/restore.sh`](../test/restore.sh)
   uses the guest scripts in a disposable container with sample files and a real
   database. It checks a round trip and reads the recovery copy back. It also

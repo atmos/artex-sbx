@@ -107,10 +107,39 @@ expect_events() {
   : > "$workdir/guest/events"
 }
 (
+  # Without a key the script reports the model and stops before touching the database.
+  env_file="$workdir/guest/artex/.env"
+  echo ARTEX_LLM_PROVIDER=openai > "$env_file"
+  expect_model() {
+    local model
+    model="$(run_guest_script "$G_LLM" | value model)"
+    [ "$model" = "$1" ] || die "expected the model $1, got $model, with: $(xargs < "$env_file")"
+  }
+  expect_model gpt-6-luna
+  echo ARTEX_LLM_BASE_URL=https://API.openai.com/v1 >> "$env_file"
+  expect_model gpt-6-luna
+  # ARTEX keeps the old default for a gateway, which may not serve the new model.
+  for base in http://10.0.0.5:4000/v1 https://api.openai.com.example/v1; do
+    printf '%s\n' ARTEX_LLM_PROVIDER=openai "ARTEX_LLM_BASE_URL=$base" > "$env_file"
+    expect_model gpt-4o
+  done
+  echo ARTEX_LLM_MODEL=local-model >> "$env_file"
+  expect_model local-model
+  echo ARTEX_LLM_PROVIDER=openai-responses > "$env_file"
+  expect_model gpt-6.2-sol
+)
+echo "ok    the OpenAI models default to ARTEX's choices and respect artex.env"
+
+(
   guest_run() { run_guest_script "$@"; }
   out="$workdir/saved.tgz"
   make_backup "$out" cold >/dev/null
   expect_events stop dump files start
+  outer="$(tar -xOzf "$out" MANIFEST)"
+  [ "$(value artex-sbx <<< "$outer")" = "$CTL_VERSION" ]
+  [ "$(value artex_ref <<< "$outer")" = "$ARTEX_REF" ]
+  [ "$(value artex_commit <<< "$outer")" = "$ARTEX_COMMIT" ]
+  [ "$(tar -xOzf "$out" artex.tar | tar -xOf - MANIFEST | value artex_ref)" = "$ARTEX_REF" ]
   tar -xOzf "$out" artex.tar | tar -xOf - db.dump | grep -qx contents
   for stage in stop dump files; do
     export fail_at="$stage"

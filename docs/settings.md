@@ -27,7 +27,12 @@ leave it.
 A model on a private address needs two things: its address on the allow-list, and
 `ARTEX_LLM_PRIVATE_ENDPOINTS=<host>:<port>` in `artex.env`.
 
-**The model also shows in the web UI.** ARTEX v0.7.2 runs tasks on a model set in its
+For OpenAI Chat Completions (`ARTEX_LLM_PROVIDER=openai`), set `ARTEX_LLM_MODEL`
+to choose a model. If you leave it empty, ARTEX v0.7.3 uses `gpt-6-luna` at OpenAI's
+own address and `gpt-4o` at any other `ARTEX_LLM_BASE_URL`. For `openai-responses` it
+uses `gpt-6.2-sol`.
+
+**The model also shows in the web UI.** ARTEX v0.7.3 runs tasks on a model set in its
 environment, but System > LLM lists only the profiles in its database, so the model
 looks unset there. To fix that, `up` and `restart` save the model from `artex.env` as
 a profile named `artex.env` and print it.

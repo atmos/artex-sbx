@@ -65,8 +65,15 @@ else shasum -a 256 -c artex-sbx.sha256; fi &&
   mkdir -p ~/.local/bin && install -m 755 artex-sbx ~/.local/bin/artex-sbx
 ```
 
-That is the latest release, not whatever `main` holds today. To upgrade, run the same
-lines again: the state directory is somewhere else and is not touched.
+To upgrade, take a backup with the old script, then run the same install commands.
+Your state directory stays in place. If the pinned ARTEX commit changed, the next
+`artex-sbx up` stops ARTEX and its tasks and rebuilds all four images in the guest.
+
+[ARTEX v0.7.3](https://github.com/BaaRai/ARTEX/releases/tag/v0.7.3) turns on
+traffic capture and automatic traffic binding by default. Check System Settings
+and the retention window before running tasks. Captures take space on the guest
+disk and go into backups. The recording proxy on port 8788 now requires
+authentication by default.
 
 `artex-sbx version` says which one you have. From a clone, a symlink works too:
 `ln -s "$PWD/bin/artex-sbx" ~/.local/bin/artex-sbx`. If `~/.local/bin` is not on your

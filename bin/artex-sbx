@@ -40,8 +40,8 @@ fi
 
 # The one ARTEX this runs: the tag, and the commit that tag has to be.
 ARTEX_REPO="${ARTEX_SBX_REPO:-https://github.com/BaaRai/ARTEX}"
-ARTEX_REF="v0.7.2"
-ARTEX_COMMIT="1418228fc374b9df6bcb2fa1dded695571bf7ceb"
+ARTEX_REF="v0.7.3"
+ARTEX_COMMIT="13afe834033e8f46014b60936cf97fd27581476d"
 
 NAME="artex-sandbox"                            # the guest, as QEMU and the guest itself name it
 GUEST_USER="artex"
@@ -418,7 +418,7 @@ done
 echo "done=yes"
 '
 
-# The model in .env, saved as an LLM profile named artex.env. ARTEX v0.7.2 runs tasks on
+# The model in .env, saved as an LLM profile named artex.env. ARTEX v0.7.3 runs tasks on
 # a model that is only in its environment, but its web UI (System, LLM) lists profiles
 # and nothing else, so there the model looks unset. The row is written when it is
 # missing, or when the model in .env is not the one written last; a profile edited in
@@ -441,8 +441,13 @@ if [ -z "$provider" ]; then
   if [ -n "$akey" ]; then provider=anthropic; elif [ -n "$okey" ]; then provider=openai; else echo "llm=none"; exit 0; fi
 fi
 case "$provider" in
-  openai) format=openai; key="$okey"; : "${model:=gpt-4o}" ;;
-  openai-responses) format=openai-responses; key="$okey"; : "${model:=gpt-5}" ;;
+  openai) format=openai; key="$okey"
+    # A gateway keeps the older default: it may not serve the newer model.
+    case "$(printf "%s" "$base" | tr "[:upper:]" "[:lower:]" | tr -d "[:space:]")" in
+      ""|https://api.openai.com|https://api.openai.com[:/]*) : "${model:=gpt-6-luna}" ;;
+      *) : "${model:=gpt-4o}" ;;
+    esac ;;
+  openai-responses) format=openai-responses; key="$okey"; : "${model:=gpt-6.2-sol}" ;;
   ollama) format=ollama; key=""; : "${model:=llama3.2}" ;;
   bedrock-gateway) echo "llm=env"; exit 0 ;;   # its token and headers stay in the environment
   *) format=anthropic; key="$akey"; : "${model:=claude-opus-4-8}" ;;

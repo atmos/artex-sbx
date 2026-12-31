@@ -1,6 +1,6 @@
 # artex-sbx
 
-Runs [ARTEX](https://github.com/BaaRai/ARTEX) v0.7.2 in its own VM on an x86_64 Linux
+Runs [ARTEX](https://github.com/BaaRai/ARTEX) v0.7.3 in its own VM on an x86_64 Linux
 host with KVM. It can reach only the addresses on your allow-list.
 
 ## Install
